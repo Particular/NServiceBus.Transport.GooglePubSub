@@ -4,6 +4,7 @@
 
 NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud Pub/Sub, producing the `NServiceBus.Transport.GooglePubSub` NuGet package. For local build and test steps see the `README.md`.
 
+- `src/` — the `NServiceBus.Transport.GooglePubSub.slnx` solution, with the transport and its tests
 - `docs/` — engineering context and architecture decision records
 
 ## Start here
