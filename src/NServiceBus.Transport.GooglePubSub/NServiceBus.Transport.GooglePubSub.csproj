@@ -8,9 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Particular.Packaging" Version="4.5.0" PrivateAssets="All" />
+    <PackageReference Include="Google.Cloud.PubSub.V1" Version="3.38.0" />
+	  <PackageReference Include="NServiceBus" Version="10.2.9" />    
+	  <PackageReference Include="Particular.Packaging" Version="4.5.0" PrivateAssets="All" />
   </ItemGroup>
-
+  
   <PropertyGroup>
     <Description>Google Cloud Pub/Sub support for NServiceBus</Description>
   </PropertyGroup>
