@@ -14,21 +14,8 @@ using NServiceBus.Unicast.Messages;
 /// Creates topics/subscriptions for event types this receiver's endpoint subscribes to, and tells
 /// the receiver which subscriptions to pump messages from.
 /// </summary>
-sealed class GooglePubSubSubscriptionManager : ISubscriptionManager
+sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver) : ISubscriptionManager
 {
-    readonly string projectId;
-    readonly string receiveAddress;
-    readonly PubSubEventTopology topology;
-    readonly GooglePubSubMessageReceiver receiver;
-
-    public GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver)
-    {
-        this.projectId = projectId;
-        this.receiveAddress = receiveAddress;
-        this.topology = topology;
-        this.receiver = receiver;
-    }
-
     public Task SubscribeAll(MessageMetadata[] eventTypes, ContextBag context, CancellationToken cancellationToken = default) =>
         Task.WhenAll(eventTypes.Select(eventType => Subscribe(eventType.MessageType, cancellationToken)));
 

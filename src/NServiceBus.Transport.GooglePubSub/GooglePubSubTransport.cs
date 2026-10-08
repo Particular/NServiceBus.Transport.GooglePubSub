@@ -57,9 +57,8 @@ public class GooglePubSubTransport : TransportDefinition
 
     /// <inheritdoc />
     public override IReadOnlyCollection<TransportTransactionMode> GetSupportedTransactionModes() =>
-        new[]
-        {
-            TransportTransactionMode.None,
-            TransportTransactionMode.ReceiveOnly
-        };
+    [
+        TransportTransactionMode.None,
+        TransportTransactionMode.ReceiveOnly
+    ];
 }

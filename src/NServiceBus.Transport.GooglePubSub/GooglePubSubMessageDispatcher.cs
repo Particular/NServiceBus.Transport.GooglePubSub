@@ -10,22 +10,13 @@ using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher : IMessageDispatcher
+sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology) : IMessageDispatcher
 {
-    readonly string projectId;
-    readonly PubSubEventTopology topology;
-
     // One long-lived PublisherClient per destination topic, built lazily and cached
     // PublisherClient batches, so it's meant to be reused rather than created per dispatch.
     // Shared between unicast (queue) and multicast (event) destinations - Pub/Sub topics don't
     // distinguish between the two, so there's no need for a separate cache per kind.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
-
-    public GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology)
-    {
-        this.projectId = projectId;
-        this.topology = topology;
-    }
 
     public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
     {

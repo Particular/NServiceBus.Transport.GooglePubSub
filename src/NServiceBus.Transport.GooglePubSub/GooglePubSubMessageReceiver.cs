@@ -62,8 +62,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         started = true;
 
-        var subscriptionIds = new List<string> { ReceiveAddress };
-        subscriptionIds.AddRange(pendingSubscriptionIds);
+        List<string> subscriptionIds = [ReceiveAddress, .. pendingSubscriptionIds];
         pendingSubscriptionIds.Clear();
 
         await Task.WhenAll(subscriptionIds.Select(id => StartPump(id, cancellationToken))).ConfigureAwait(false);

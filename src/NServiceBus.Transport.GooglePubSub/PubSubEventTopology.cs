@@ -24,6 +24,14 @@ public sealed class PubSubEventTopology
     readonly ConcurrentDictionary<Type, string> subscribeTopics = new();
 
     /// <summary>
+    /// Creates a new topology with no explicit mappings - every event type uses its default topic
+    /// until <see cref="PublishTo{TEvent}"/>/<see cref="SubscribeTo{TEvent}"/> says otherwise.
+    /// </summary>
+    public PubSubEventTopology()
+    {
+    }
+
+    /// <summary>
     /// Publishes <typeparamref name="TEvent"/> to the given topic instead of its default topic.
     /// </summary>
     public void PublishTo<TEvent>(string topicId) => PublishTo(typeof(TEvent), topicId);

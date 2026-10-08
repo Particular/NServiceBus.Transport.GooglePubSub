@@ -101,16 +101,16 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // '-', '_', '.', '~', '+' or '%', 3-255 characters.
         var sb = new StringBuilder();
 
-        if (!string.IsNullOrEmpty(address.Qualifier))
+        if (address.Qualifier is { Length: > 0 } qualifier)
         {
-            sb.Append(address.Qualifier).Append('.');
+            sb.Append(qualifier).Append('.');
         }
 
         sb.Append(address.BaseAddress);
 
-        if (!string.IsNullOrEmpty(address.Discriminator))
+        if (address.Discriminator is { Length: > 0 } discriminator)
         {
-            sb.Append('-').Append(address.Discriminator);
+            sb.Append('-').Append(discriminator);
         }
 
         var transportAddress = sb.ToString();
