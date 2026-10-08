@@ -1,0 +1,61 @@
+name: delayed-retries-spike
+
+services:
+
+  # Google Cloud Pub/Sub emulator
+  pubsub:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    command: >
+      gcloud beta emulators pubsub start
+      --host-port=0.0.0.0:8085
+      --project=spike-project
+    ports:
+      - "8681:8085"  # host 8681: gcloud auth login uses localhost:8085 for its OAuth callback
+    environment:
+      CLOUDSDK_CORE_DISABLE_PROMPTS: "1"
+    healthcheck:
+      # The emulator image doesn't include nc; use /dev/tcp instead.
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8085' 2>/dev/null || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
+  # PostgreSQL – Strategy D (delayed-message table + poller)
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: spike
+      POSTGRES_PASSWORD: spike
+      POSTGRES_DB: delayed_retries
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spike -d delayed_retries"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # Cloud Tasks emulator – Strategy E (scheduled HTTP tasks → Pub/Sub REST)
+  # Source: https://github.com/aertje/cloud-tasks-emulator
+  # No pre-built image is publicly accessible; built from the released binary via Dockerfile.
+  cloud-tasks:
+    build:
+      context: ./cloud-tasks-emulator
+      dockerfile: Dockerfile
+    ports:
+      - "8123:8123"
+    environment:
+      # Route HTTP task dispatches to the Pub/Sub emulator's REST endpoint.
+      # The emulator handles :publish over HTTP on the same 8085 port.
+      APP_ENGINE_EMULATOR_HOST: http://pubsub:8085
+    command: ["-port", "8123", "-host", "0.0.0.0"]
+    depends_on:
+      pubsub:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8123' 2>/dev/null || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s

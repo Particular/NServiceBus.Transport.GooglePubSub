@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="DelayedRetries.Spike.Tests/DelayedRetries.Spike.Tests.csproj" />
+  <Project Path="DelayedRetries.Spike/DelayedRetries.Spike.csproj" />
+</Solution>

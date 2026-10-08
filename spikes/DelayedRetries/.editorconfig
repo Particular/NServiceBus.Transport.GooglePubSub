@@ -1,0 +1,3 @@
+[*.cs]
+# Report unnecessary using directives so `dotnet format --verify-no-changes` catches them.
+dotnet_diagnostic.IDE0005.severity = warning

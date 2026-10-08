@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Spike: not signed, not packaged, warnings as errors only in CI -->
+    <TreatWarningsAsErrors Condition="'$(CI)' != ''">true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pub/Sub low-level + high-level client -->
+    <PackageReference Include="Google.Cloud.PubSub.V1" Version="3.38.0" />
+    <!-- PostgreSQL – Strategy D -->
+    <PackageReference Include="Npgsql" Version="9.0.4" />
+    <!-- Cloud Tasks – Strategy E -->
+    <PackageReference Include="Google.Cloud.Tasks.V2" Version="3.5.0" />
+  </ItemGroup>
+
+</Project>
