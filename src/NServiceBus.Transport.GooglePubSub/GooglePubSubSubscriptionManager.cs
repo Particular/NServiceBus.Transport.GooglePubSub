@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Api.Gax;
@@ -62,7 +63,25 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
     string BuildSubscriptionId(string topicId)
     {
         var subscriptionId = $"{receiveAddress}-{topicId}";
-        PubSubResourceName.Validate(subscriptionId);
-        return subscriptionId;
+
+        if (subscriptionId.Length <= 255)
+        {
+            PubSubResourceName.Validate(subscriptionId);
+            return subscriptionId;
+        }
+
+        // Unlike a topic id (shortenable via Topology.PublishTo/SubscribeTo), there's no direct way
+        // to override just the subscription id, and renaming the endpoint to shorten receiveAddress
+        // has much broader consequences than picking a topic name. Fall back to a deterministic hash
+        // instead - the same style Azure Service Bus uses for its own system-generated,
+        // no-direct-override names (subscription rule names, hashed to "Rule-{16 hex chars}" past 50
+        // chars). The readable parts are dropped entirely rather than partially kept, so the result
+        // is guaranteed to fit regardless of how long receiveAddress or topicId are; hashing the full
+        // candidate id (not just the topic) keeps it unique per (endpoint, topic) pair.
+        var hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(subscriptionId));
+        var hashedId = $"sub-{Convert.ToHexString(hash)[..16].ToLowerInvariant()}";
+
+        PubSubResourceName.Validate(hashedId);
+        return hashedId;
     }
 }
