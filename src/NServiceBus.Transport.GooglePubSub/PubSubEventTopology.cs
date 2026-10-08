@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 
 /// <summary>
 /// Maps event types to Pub/Sub topics for native publish/subscribe.
@@ -21,7 +22,10 @@ using System.Collections.Concurrent;
 public sealed class PubSubEventTopology
 {
     readonly ConcurrentDictionary<Type, string> publishTopics = new();
-    readonly ConcurrentDictionary<Type, string> subscribeTopics = new();
+
+    // A base/interface event type can map to more than one topic - one per concrete implementation
+    // registered via SubscribeTo<TEvent, TConcrete>() - so this accumulates rather than overwrites.
+    readonly ConcurrentDictionary<Type, HashSet<string>> subscribeTopics = new();
 
     /// <summary>
     /// Creates a new topology with no explicit mappings - every event type uses its default topic
@@ -54,18 +58,21 @@ public sealed class PubSubEventTopology
 
     /// <summary>
     /// Subscribes to <paramref name="eventType"/> on the given topic instead of its default topic.
+    /// Calling this more than once for the same <paramref name="eventType"/> (e.g. once per concrete
+    /// implementation of a base/interface type) adds to its topics rather than replacing them.
     /// </summary>
     public void SubscribeTo(Type eventType, string topicId)
     {
         ArgumentNullException.ThrowIfNull(eventType);
         ArgumentException.ThrowIfNullOrWhiteSpace(topicId);
 
-        subscribeTopics[eventType] = topicId;
+        subscribeTopics.GetOrAdd(eventType, _ => []).Add(topicId);
     }
 
     /// <summary>
     /// Subscribes to <typeparamref name="TEvent"/> (typically a base class or interface) using the
-    /// topic that <typeparamref name="TConcrete"/> is actually published to.
+    /// topic that <typeparamref name="TConcrete"/> is actually published to. Call once per concrete
+    /// implementation <typeparamref name="TEvent"/> should receive.
     /// </summary>
     public void SubscribeTo<TEvent, TConcrete>() where TConcrete : TEvent =>
         SubscribeTo(typeof(TEvent), GetPublishTopic(typeof(TConcrete)));
@@ -73,11 +80,16 @@ public sealed class PubSubEventTopology
     internal string GetPublishTopic(Type eventType) =>
         publishTopics.TryGetValue(eventType, out var topic) ? topic : DefaultTopic(eventType);
 
-    internal string GetSubscribeTopic(Type eventType)
+    /// <summary>
+    /// The topic(s) to subscribe to for a requested event type - usually just its own default or
+    /// mapped topic, but more than one when a base/interface type has multiple
+    /// <see cref="SubscribeTo{TEvent, TConcrete}"/> registrations.
+    /// </summary>
+    internal IReadOnlyCollection<string> GetSubscribeTopics(Type eventType)
     {
-        if (subscribeTopics.TryGetValue(eventType, out var topic))
+        if (subscribeTopics.TryGetValue(eventType, out var topics))
         {
-            return topic;
+            return topics;
         }
 
         if (eventType.IsInterface || eventType.IsAbstract)
@@ -89,7 +101,7 @@ public sealed class PubSubEventTopology
                 "for each concrete implementation this endpoint should receive.");
         }
 
-        return DefaultTopic(eventType);
+        return [DefaultTopic(eventType)];
     }
 
     static string DefaultTopic(Type eventType)

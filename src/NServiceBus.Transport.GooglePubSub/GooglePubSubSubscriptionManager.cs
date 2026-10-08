@@ -24,8 +24,10 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
 
     async Task Subscribe(Type eventType, CancellationToken cancellationToken)
     {
-        var topicId = topology.GetSubscribeTopic(eventType);
-        var subscriptionId = BuildSubscriptionId(eventType);
+        // Usually one topic; more than one when eventType is a base/interface type registered for
+        // several concrete implementations (Topology.SubscribeTo<TEvent, TConcrete>()) - each gets
+        // its own subscription, since Pub/Sub has no notion of a subscription spanning topics.
+        var topicIds = topology.GetSubscribeTopics(eventType);
 
         var publisherAdmin = await new PublisherServiceApiClientBuilder
         {
@@ -37,18 +39,29 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
             EmulatorDetection = EmulatorDetection.EmulatorOrProduction
         }.BuildAsync(cancellationToken).ConfigureAwait(false);
 
+        await Task.WhenAll(topicIds.Select(topicId => Subscribe(topicId, publisherAdmin, subscriberAdmin, cancellationToken))).ConfigureAwait(false);
+    }
+
+    async Task Subscribe(string topicId, PublisherServiceApiClient publisherAdmin, SubscriberServiceApiClient subscriberAdmin, CancellationToken cancellationToken)
+    {
+        var subscriptionId = BuildSubscriptionId(topicId);
+
         await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, projectId, topicId, cancellationToken).ConfigureAwait(false);
         await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, projectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
 
         await receiver.AddSubscriptionPump(subscriptionId, cancellationToken).ConfigureAwait(false);
     }
 
-    async Task Unsubscribe(Type eventType, CancellationToken cancellationToken) =>
-        await receiver.RemoveSubscriptionPump(BuildSubscriptionId(eventType), cancellationToken).ConfigureAwait(false);
+    Task Unsubscribe(Type eventType, CancellationToken cancellationToken) =>
+        Task.WhenAll(topology.GetSubscribeTopics(eventType)
+            .Select(topicId => receiver.RemoveSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken)));
 
-    string BuildSubscriptionId(Type eventType)
+    // Keyed by topic, not event type: a base/interface type can map to several topics, and each
+    // needs its own globally-unique Pub/Sub subscription id (subscriptions aren't scoped per-topic
+    // the way they are in e.g. Azure Service Bus).
+    string BuildSubscriptionId(string topicId)
     {
-        var subscriptionId = $"{receiveAddress}.{eventType.Name}";
+        var subscriptionId = $"{receiveAddress}-{topicId}";
         PubSubResourceName.Validate(subscriptionId);
         return subscriptionId;
     }
