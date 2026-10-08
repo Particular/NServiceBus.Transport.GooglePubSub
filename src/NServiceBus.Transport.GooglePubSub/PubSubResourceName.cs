@@ -11,19 +11,27 @@ using System.Text.RegularExpressions;
 /// </summary>
 static partial class PubSubResourceName
 {
-    [GeneratedRegex("^[A-Za-z][A-Za-z0-9\\-_.~+%]{2,254}$")]
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9\\-_.~+%]*$")]
     private static partial Regex ValidPattern();
 
     public static void Validate(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
+        if (id.Length is < 3 or > 255)
+        {
+            throw new ArgumentException(
+                $"'{id}' is {id.Length} characters long, but a Pub/Sub topic/subscription ID must be 3-255 " +
+                "characters. Use a shorter name, e.g. via Topology.PublishTo/SubscribeTo. " +
+                "See https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names.");
+        }
+
         if (!ValidPattern().IsMatch(id))
         {
             throw new ArgumentException(
-                $"'{id}' is not a valid Pub/Sub topic/subscription ID. It must be 3-255 characters, start with a " +
-                "letter, and contain only letters, numbers, dashes, underscores, periods, tildes, pluses or percent " +
-                "signs. See https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names.");
+                $"'{id}' is not a valid Pub/Sub topic/subscription ID. It must start with a letter and contain " +
+                "only letters, numbers, dashes, underscores, periods, tildes, pluses or percent signs. " +
+                "See https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names.");
         }
 
         if (id.StartsWith("goog", StringComparison.OrdinalIgnoreCase))
