@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Api.Gax;
 using NServiceBus;
 using NServiceBus.Transport;
 
@@ -42,6 +43,15 @@ public class GooglePubSubTransport : TransportDefinition
     /// starts, e.g. <c>transport.Topology.PublishTo&lt;MyEvent&gt;("my-topic")</c>.
     /// </summary>
     public PubSubEventTopology Topology { get; } = new();
+
+    /// <summary>
+    /// Controls how outgoing messages are batched into Pub/Sub Publish RPCs: how many messages, how
+    /// many bytes, or how long to wait before flushing a partial batch. Null (the default) uses
+    /// <see cref="Google.Cloud.PubSub.V1.PublisherClient.DefaultBatchingSettings"/> - currently 100
+    /// messages / 1 MB / 10 ms, scoped per destination topic. Lowering the delay/count thresholds
+    /// trades throughput for lower per-message latency; raising them does the opposite.
+    /// </summary>
+    public BatchingSettings? PublishBatchingSettings { get; set; }
 
     /// <inheritdoc />
     public override async Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)

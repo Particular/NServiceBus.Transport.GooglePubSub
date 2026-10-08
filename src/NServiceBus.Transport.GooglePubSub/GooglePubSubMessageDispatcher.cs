@@ -10,12 +10,21 @@ using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology) : IMessageDispatcher
+sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, BatchingSettings? publishBatchingSettings) : IMessageDispatcher
 {
-    // One long-lived PublisherClient per destination topic, built lazily and cached
-    // PublisherClient batches, so it's meant to be reused rather than created per dispatch.
+    // One long-lived PublisherClient per destination topic, built lazily and cached.
     // Shared between unicast (queue) and multicast (event) destinations - Pub/Sub topics don't
     // distinguish between the two, so there's no need for a separate cache per kind.
+    //
+    // This is also what gets this dispatcher real network-level batching "for free", the same way
+    // the ASB transport batches via ServiceBusMessageBatch/SendMessagesAsync: PublisherClient queues
+    // every PublishAsync call internally and flushes them as a single gRPC Publish RPC once a
+    // threshold is hit (100 messages / 1 MB / 10 ms of inactivity by default -
+    // PublisherClient.DefaultBatchingSettings, overridable via GooglePubSubTransport.PublishBatchingSettings),
+    // scoped per destination exactly like ASB's per-sender batches. Dispatch firing all of one call's
+    // operations via Task.WhenAll (below) means operations bound for the same topic queue into the
+    // same in-flight batch rather than each becoming a separate RPC - don't replace PublisherClient
+    // with raw PublisherServiceApiClient calls, or this goes away.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
 
     public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
@@ -90,7 +99,8 @@ sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology
         return await new PublisherClientBuilder
         {
             TopicName = topicName,
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
+            EmulatorDetection = EmulatorDetection.EmulatorOrProduction,
+            Settings = publishBatchingSettings is null ? null : new() { BatchingSettings = publishBatchingSettings }
         }.BuildAsync(cancellationToken).ConfigureAwait(false);
     }
 }
