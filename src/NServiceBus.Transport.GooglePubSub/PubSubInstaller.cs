@@ -28,11 +28,17 @@ static class PubSubInstaller
         }
     }
 
-    public static async Task CreateSubscriptionIfMissing(SubscriberServiceApiClient admin, string projectId, string subscriptionId, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Creates a subscription on <paramref name="topicId"/>. For queues, <paramref name="topicId"/>
+    /// and <paramref name="subscriptionId"/> are the same address; for event subscriptions they
+    /// differ - the topic is per event type, the subscription is per (endpoint, event type).
+    /// </summary>
+    public static async Task CreateSubscriptionIfMissing(SubscriberServiceApiClient admin, string projectId, string topicId, string subscriptionId, CancellationToken cancellationToken = default)
     {
+        PubSubResourceName.Validate(topicId);
         PubSubResourceName.Validate(subscriptionId);
 
-        var topicName = TopicName.FromProjectTopic(projectId, subscriptionId);
+        var topicName = TopicName.FromProjectTopic(projectId, topicId);
         var subscriptionName = SubscriptionName.FromProjectSubscription(projectId, subscriptionId);
 
         var subscription = new Subscription

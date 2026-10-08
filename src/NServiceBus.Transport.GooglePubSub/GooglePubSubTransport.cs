@@ -5,17 +5,12 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NServiceBus;
-using NServiceBus.Routing;
 using NServiceBus.Transport;
 
 /// <summary>
 /// An NServiceBus transport backed by Google Cloud Pub/Sub.
 /// </summary>
-/// <remarks>
-/// Implements <see cref="IMessageDrivenSubscriptionTransport" /> purely so endpoints can call
-/// <c>RoutingSettings.DisablePublishing()</c>: since there is no pub/sub at all (neither native nor message-driven).
-/// </remarks>
-public class GooglePubSubTransport : TransportDefinition, IMessageDrivenSubscriptionTransport
+public class GooglePubSubTransport : TransportDefinition
 {
     /// <summary>
     /// Creates a new instance of the Google Pub/Sub transport.
@@ -29,7 +24,7 @@ public class GooglePubSubTransport : TransportDefinition, IMessageDrivenSubscrip
         : base(
             defaultTransactionMode: TransportTransactionMode.ReceiveOnly,
             supportsDelayedDelivery: false,
-            supportsPublishSubscribe: false,
+            supportsPublishSubscribe: true,
             supportsTTBR: false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
@@ -41,6 +36,12 @@ public class GooglePubSubTransport : TransportDefinition, IMessageDrivenSubscrip
     /// The Google Cloud project that hosts the Pub/Sub topics and subscriptions.
     /// </summary>
     public string ProjectId { get; }
+
+    /// <summary>
+    /// Maps event types to Pub/Sub topics for publish/subscribe. Configure before the endpoint
+    /// starts, e.g. <c>transport.Topology.PublishTo&lt;MyEvent&gt;("my-topic")</c>.
+    /// </summary>
+    public PubSubEventTopology Topology { get; } = new();
 
     /// <inheritdoc />
     public override async Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)
