@@ -3,6 +3,7 @@ namespace Transport.GooglePubSub;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 
 /// <summary>
 /// Maps event types to Pub/Sub topics for native publish/subscribe.
@@ -26,6 +27,13 @@ public sealed class PubSubEventTopology
     // A base/interface event type can map to more than one topic - one per concrete implementation
     // registered via SubscribeTo<TEvent, TConcrete>() - so this accumulates rather than overwrites.
     readonly ConcurrentDictionary<Type, HashSet<string>> subscribeTopics = new();
+
+    // SubscribeTo<TEvent, TConcrete>() registrations, kept as the concrete Type rather than resolving
+    // its topic immediately: resolving eagerly would make the outcome depend on whether PublishTo for
+    // TConcrete was called before or after this, which is a trap. Resolved lazily instead, in
+    // GetSubscribeTopics, by which point every PublishTo/SubscribeTo call the endpoint's startup code
+    // makes has already run.
+    readonly ConcurrentDictionary<Type, HashSet<Type>> subscribeViaConcreteType = new();
 
     /// <summary>
     /// Creates a new topology with no explicit mappings - every event type uses its default topic
@@ -72,10 +80,12 @@ public sealed class PubSubEventTopology
     /// <summary>
     /// Subscribes to <typeparamref name="TEvent"/> (typically a base class or interface) using the
     /// topic that <typeparamref name="TConcrete"/> is actually published to. Call once per concrete
-    /// implementation <typeparamref name="TEvent"/> should receive.
+    /// implementation <typeparamref name="TEvent"/> should receive. <typeparamref name="TConcrete"/>'s
+    /// topic is resolved later, so this can be called before or after
+    /// <see cref="PublishTo{TEvent}"/>/<see cref="SubscribeTo{TEvent}"/> for <typeparamref name="TConcrete"/>.
     /// </summary>
     public void SubscribeTo<TEvent, TConcrete>() where TConcrete : TEvent =>
-        SubscribeTo(typeof(TEvent), GetPublishTopic(typeof(TConcrete)));
+        subscribeViaConcreteType.GetOrAdd(typeof(TEvent), _ => []).Add(typeof(TConcrete));
 
     internal string GetPublishTopic(Type eventType) =>
         publishTopics.TryGetValue(eventType, out var topic) ? topic : DefaultTopic(eventType);
@@ -87,21 +97,27 @@ public sealed class PubSubEventTopology
     /// </summary>
     internal IReadOnlyCollection<string> GetSubscribeTopics(Type eventType)
     {
-        if (subscribeTopics.TryGetValue(eventType, out var topics))
+        var hasExplicitTopics = subscribeTopics.TryGetValue(eventType, out var explicitTopics);
+        var hasConcreteTypes = subscribeViaConcreteType.TryGetValue(eventType, out var concreteTypes);
+
+        if (!hasExplicitTopics && !hasConcreteTypes)
         {
-            return topics;
+            if (eventType.IsInterface || eventType.IsAbstract)
+            {
+                throw new InvalidOperationException(
+                    $"'{eventType.FullName}' is an interface or abstract class with no explicit topic mapping. " +
+                    "Native Pub/Sub topics are per concrete event type, so there is no single topic a base/interface " +
+                    $"type is published to. Register one with Topology.SubscribeTo<{eventType.Name}, YourConcreteEventType>() " +
+                    "for each concrete implementation this endpoint should receive.");
+            }
+
+            return [DefaultTopic(eventType)];
         }
 
-        if (eventType.IsInterface || eventType.IsAbstract)
-        {
-            throw new InvalidOperationException(
-                $"'{eventType.FullName}' is an interface or abstract class with no explicit topic mapping. " +
-                "Native Pub/Sub topics are per concrete event type, so there is no single topic a base/interface " +
-                $"type is published to. Register one with Topology.SubscribeTo<{eventType.Name}, YourConcreteEventType>() " +
-                "for each concrete implementation this endpoint should receive.");
-        }
-
-        return [DefaultTopic(eventType)];
+        // Resolved here rather than when SubscribeTo<TEvent, TConcrete>() was called, so every
+        // PublishTo/SubscribeTo registration made during startup is already in place by now.
+        HashSet<string> topics = [.. explicitTopics ?? [], .. (concreteTypes ?? []).Select(GetPublishTopic)];
+        return topics;
     }
 
     static string DefaultTopic(Type eventType)
