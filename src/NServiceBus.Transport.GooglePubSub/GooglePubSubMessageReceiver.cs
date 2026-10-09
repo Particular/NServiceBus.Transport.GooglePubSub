@@ -21,13 +21,13 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly ConcurrentDictionary<string, int> processingFailures = new(StringComparer.Ordinal);
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
-    // (added/removed by the subscription manager via AddSubscriptionPump/RemoveSubscriptionPump).
+    // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
     // All of them feed the same onMessage/onError delegates below.
     readonly ConcurrentDictionary<string, SubscriberClient> subscriberClients = new(StringComparer.Ordinal);
 
     // SubscribeAll (triggered by the pipeline's auto-subscribe step) can run before StartReceive is
     // called by the host - subscriptions requested at that point are recorded here and only start
-    // pumping once StartReceive actually runs. Once started, AddSubscriptionPump/RemoveSubscriptionPump
+    // pumping once StartReceive actually runs. Once started, AddSubscriptionPump/StopSubscriptionPump
     // take effect immediately (covers the rarer case of an endpoint calling Subscribe/Unsubscribe
     // at runtime, after the receiver is already up).
     readonly ConcurrentBag<string> pendingSubscriptionIds = [];
@@ -36,13 +36,13 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     OnMessage? onMessage;
     OnError? onError;
 
-    public GooglePubSubMessageReceiver(string id, string receiveAddress, string projectId, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology)
+    public GooglePubSubMessageReceiver(string id, string receiveAddress, string projectId, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure)
     {
         Id = id;
         ReceiveAddress = receiveAddress;
         this.projectId = projectId;
         this.criticalErrorAction = criticalErrorAction;
-        Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(projectId, receiveAddress, topology, this) : null;
+        Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(projectId, receiveAddress, topology, this, setupInfrastructure) : null;
     }
 
     public string Id { get; }
@@ -86,7 +86,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     /// <summary>
     /// Stops pumping the given subscription, if it's currently running. Called by the subscription manager.
     /// </summary>
-    internal async Task RemoveSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
+    internal async Task StopSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
     {
         if (subscriberClients.TryRemove(subscriptionId, out var subscriberClient))
         {
@@ -115,7 +115,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         subscriberClients[subscriptionId] = subscriberClient;
 
         // StartAsync's returned task only completes once the client is stopped (via StopReceive/
-        // RemoveSubscriptionPump); intentionally not awaited here, this method's job is just to get
+        // StopSubscriptionPump); intentionally not awaited here, this method's job is just to get
         // the pump running.
         _ = subscriberClient.StartAsync(HandleMessage);
     }
@@ -164,7 +164,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     public async Task StopReceive(CancellationToken cancellationToken = default)
     {
-        await Task.WhenAll(subscriberClients.Keys.ToArray().Select(id => RemoveSubscriptionPump(id, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(subscriberClients.Keys.ToArray().Select(id => StopSubscriptionPump(id, cancellationToken))).ConfigureAwait(false);
         started = false;
     }
 

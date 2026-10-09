@@ -36,7 +36,8 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
                 transport.ProjectId,
                 hostSettings.CriticalErrorAction,
                 receiveSetting.UsePublishSubscribe,
-                transport.Topology);
+                transport.Topology,
+                hostSettings.SetupInfrastructure);
         }
 
         Receivers = receiverMap;

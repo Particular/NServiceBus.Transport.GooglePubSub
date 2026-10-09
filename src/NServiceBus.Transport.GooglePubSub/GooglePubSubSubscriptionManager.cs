@@ -15,7 +15,7 @@ using NServiceBus.Unicast.Messages;
 /// Creates topics/subscriptions for event types this receiver's endpoint subscribes to, and tells
 /// the receiver which subscriptions to pump messages from.
 /// </summary>
-sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver) : ISubscriptionManager
+sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure) : ISubscriptionManager
 {
     public Task SubscribeAll(MessageMetadata[] eventTypes, ContextBag context, CancellationToken cancellationToken = default) =>
         Task.WhenAll(eventTypes.Select(eventType => Subscribe(eventType.MessageType, cancellationToken)));
@@ -29,6 +29,19 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
         // several concrete implementations (Topology.SubscribeTo<TEvent, TConcrete>()) - each gets
         // its own subscription, since Pub/Sub has no notion of a subscription spanning topics.
         var topicIds = topology.GetSubscribeTopics(eventType);
+
+        if (!setupInfrastructure)
+        {
+            // Infrastructure is expected to already be provisioned ahead of deployment - see the
+            // transport's design notes - so just start pumping, the same way the receiver's own
+            // queue pump never tries to create its subscription either. Attempting
+            // CreateTopicIfMissing/CreateSubscriptionIfMissing here regardless of this flag would
+            // break a locked-down deployment outright: a runtime identity with only publish/subscribe
+            // IAM roles gets PermissionDenied from a Create call even when the resource already
+            // exists, since IAM rejects the call before it ever checks for that.
+            await Task.WhenAll(topicIds.Select(topicId => receiver.AddSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken))).ConfigureAwait(false);
+            return;
+        }
 
         var publisherAdmin = await new PublisherServiceApiClientBuilder
         {
@@ -55,7 +68,7 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
 
     Task Unsubscribe(Type eventType, CancellationToken cancellationToken) =>
         Task.WhenAll(topology.GetSubscribeTopics(eventType)
-            .Select(topicId => receiver.RemoveSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken)));
+            .Select(topicId => receiver.StopSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken)));
 
     // Keyed by topic, not event type: a base/interface type can map to several topics, and each
     // needs its own globally-unique Pub/Sub subscription id (subscriptions aren't scoped per-topic
