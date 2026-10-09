@@ -8,10 +8,14 @@ using System.Threading.Tasks;
 using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
+using Grpc.Core;
+using NServiceBus.Logging;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, BatchingSettings? publishBatchingSettings) : IMessageDispatcher
+sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, BatchingSettings? publishBatchingSettings, bool throwOnMissingTopicWhenPublishing) : IMessageDispatcher
 {
+    static readonly ILog Log = LogManager.GetLogger<GooglePubSubMessageDispatcher>();
+
     // One long-lived PublisherClient per destination topic, built lazily and cached.
     // Shared between unicast (queue) and multicast (event) destinations - Pub/Sub topics don't
     // distinguish between the two, so there's no need for a separate cache per kind.
@@ -52,13 +56,29 @@ sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology
         // Unlike queue topics (created by installers from the statically-known receive/sending
         // addresses), there's no static list of every event type this endpoint might ever publish,
         // so there's nothing to proactively create here. Infrastructure (topics/subscriptions) is
-        // expected to be provisioned ahead of deployment - see the transport's design notes - so a
-        // missing topic here means that provisioning hasn't happened yet, and should fail loudly
-        // rather than have the dispatcher self-heal it (which would also require runtime create
+        // expected to be provisioned ahead of deployment - so the
+        // dispatcher never self-heals a missing topic (which would also require runtime create
         // permissions this transport otherwise has no reason to assume are granted).
         var topicId = topology.GetPublishTopic(operation.MessageType);
         var publisher = await GetOrCreatePublisher(topicId, cancellationToken).ConfigureAwait(false);
-        await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+
+        try
+        {
+            await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        {
+            // An event with no subscribers yet may simply not
+            // have its topic provisioned, which isn't a reason to fail the whole dispatch - unlike a
+            // missing queue in Send, where the destination is a specific endpoint that is always
+            // expected to exist.
+            if (throwOnMissingTopicWhenPublishing)
+            {
+                throw;
+            }
+
+            Log.Warn($"Skipping publish of message type '{operation.MessageType.FullName}' to topic '{topicId}' because the topic does not exist.", ex);
+        }
     }
 
     static void ThrowIfDelayRequested(IOutgoingTransportOperation operation)

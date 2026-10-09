@@ -6,6 +6,7 @@ namespace Transport.GooglePubSub
         public GooglePubSubTransport(string projectId) { }
         public string ProjectId { get; }
         public Google.Api.Gax.BatchingSettings? PublishBatchingSettings { get; set; }
+        public bool ThrowOnMissingTopicWhenPublishing { get; set; }
         public Transport.GooglePubSub.PubSubEventTopology Topology { get; }
         public override System.Collections.Generic.IReadOnlyCollection<NServiceBus.TransportTransactionMode> GetSupportedTransactionModes() { }
         public override System.Threading.Tasks.Task<NServiceBus.Transport.TransportInfrastructure> Initialize(NServiceBus.Transport.HostSettings hostSettings, NServiceBus.Transport.ReceiveSettings[] receivers, string[] sendingAddresses, System.Threading.CancellationToken cancellationToken = default) { }

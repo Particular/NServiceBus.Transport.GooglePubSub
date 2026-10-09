@@ -24,7 +24,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
-        Dispatcher = new GooglePubSubMessageDispatcher(transport.ProjectId, transport.Topology, transport.PublishBatchingSettings);
+        Dispatcher = new GooglePubSubMessageDispatcher(transport.ProjectId, transport.Topology, transport.PublishBatchingSettings, transport.ThrowOnMissingTopicWhenPublishing);
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
         foreach (var receiveSetting in receiverSettings)

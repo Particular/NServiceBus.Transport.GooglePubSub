@@ -53,6 +53,13 @@ public class GooglePubSubTransport : TransportDefinition
     /// </summary>
     public BatchingSettings? PublishBatchingSettings { get; set; }
 
+    /// <summary>
+    /// Overrides the default transport behavior on message publishing and rethrows the underlying
+    /// exception if the destination topic doesn't exist, instead of logging a warning and skipping
+    /// the publish. Only applies to publishing events - sending to a missing queue always throws.
+    /// </summary>
+    public bool ThrowOnMissingTopicWhenPublishing { get; set; }
+
     /// <inheritdoc />
     public override async Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)
     {
