@@ -378,6 +378,29 @@ above realistic saga timeouts, enforced by throwing at dispatch, is accepted.
 ASB's `FaultsDeadLetteringFeature` rewrites `MoveToError`, not `DelayedRetry`, so the no-copy
 retry path would be the first transport feature to change delayed retries.
 
+### Precedent: other .NET messaging frameworks on Pub/Sub
+
+Checked against each project's default branch on 2026-10-09 (MassTransit 2026-09-27, Wolverine 2026-10-08,
+Brighter 2026-10-09). None of them implements per-message delays inside Pub/Sub.
+
+| Framework | Pub/Sub transport | Delayed sends | Delayed retries |
+|---|---|---|---|
+| MassTransit | None | Not applicable. On SQS the transport sets `DelaySeconds` to `Math.Min(delay, 15 min)`, so longer delays are silently shortened (`QueueSendTransportContext.cs`). Longer delays need an external scheduler (Quartz or Hangfire, database-backed) | A delayed copy sent to the input queue through the transport's delay, the same copy approach as NServiceBus core (`DelayedMessageRedeliveryContext.cs`) |
+| Wolverine | `Wolverine.Pubsub` | Not native (`InlinePubsubSender.SupportsNativeScheduledSend => false`). Scheduled envelopes are rerouted to Wolverine's durable local queue, which stores them in its message store database and polls them (`DestinationEndpoint.cs`) | Durable endpoints: stored as scheduled in the message store inbox. Buffered endpoints: an in-memory timer, lost if the process stops, because the Pub/Sub message was already acked on receipt (`BufferedReceiver.cs`) |
+| Brighter | `Paramore.Brighter.MessagingGateway.GcpPubSub` | Delegated to a pluggable scheduler (`GcpMessageProducer.SendWithDelayAsync`). The default is in-memory timers (`InMemoryScheduler`), lost on restart. Durable options are Hangfire, Quartz or TickerQ. There is no Google Cloud scheduler, unlike its AWS (EventBridge Scheduler) and Azure (Service Bus scheduling) packages | `Requeue` ignores the per-message delay and sends `ModifyAckDeadline(0)`. The delay is the subscription's `RetryPolicy` minimum backoff (`RequeueDelay`), so one value per subscription, like the rejected Strategy A0 (`GcpPullMessageConsumer.cs`) |
+
+Takeaways for this transport:
+
+- Every framework that supports long delays without a broker feature uses a database: Wolverine's message store,
+  or Quartz, Hangfire or TickerQ for Brighter and MassTransit. That matches Strategy D.
+- No one uses a no-copy `ModifyAckDeadline` retry. Brighter's closest equivalent only supports a per-subscription delay.
+- Two of them have silent or volatile behavior that NServiceBus should avoid: MassTransit shortens SQS delays over
+  15 minutes without an error, and the in-memory defaults in Wolverine (buffered) and Brighter lose scheduled messages on restart.
+- Brighter's bugfix note `0037-gcp-requeue-immediate-redelivery` found that a unary `Pull` cancelled by a short
+  client deadline can swallow a redelivered message, which then waits a full ack deadline before it comes back.
+  `MinimalPump` doesn't set a client deadline on `Pull`, but the transport implementation should avoid short
+  client-side deadlines on `Pull` for the same reason.
+
 Holding a lease longer than 600 s (repeated `ModifyAckDeadline` calls, up to the subscription's retention)
 would keep more retries on the no-copy path. It wasn't chosen because a crash then redelivers
 the message as soon as the current 600 s window ends, cutting the delay short.
