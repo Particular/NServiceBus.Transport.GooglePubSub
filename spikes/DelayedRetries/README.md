@@ -88,6 +88,10 @@ already set. No "no copy" complexity required. Works with `MessageToBeRetried` n
 - Requires one relay topic + subscription per endpoint (or a shared relay with routing headers)
 - Relay pump adds operational complexity
 - `ModifyAckDeadline` hops in the relay introduce ≤ 590 s granularity for very long delays
+- **No safety net for expired messages.** A message that runs out of retention is deleted, not forwarded
+  to a dead-letter topic, so the relay can't rely on a dead-letter policy to catch it. A dead-letter policy on the
+  relay subscription is harmful anyway: the relay lets leases lapse every 590 s, so waiting messages would be
+  forwarded after at most 100 hops (about 16 hours).
 - **Retention has to be renewed.** Subscription retention (7 days by default, 31 days at most) counts from
   when the message was published to the relay, and neither extending the ack deadline nor catching the
   redelivery resets it. When it runs out, Pub/Sub drops the message without any error. The relay republishes
@@ -438,8 +442,8 @@ export SPIKE_GCP_PROJECT_NUMBER=$(gcloud projects describe $SPIKE_GCP_PROJECT --
 dotnet test DelayedRetries.Spike.slnx --filter "Category=RealProjectProbe|Category=CapabilityProbe|Category=StrategyA|Category=StrategyB|Category=StrategyC|Category=StrategyD"
 ```
 
-`RealProjectProbeTests.Retention_EndsMessagesKeptUnacked` and `StrategyBTests.DelayLongerThanRelayRetention_IsDelivered`
-are `[Explicit]`: each takes about 14 minutes and only runs when selected by name, for example
+`RealProjectProbeTests.Retention_EndsMessagesKeptUnacked`, `RealProjectProbeTests.RetentionExpiry_IsNotDeadLettered` and
+`StrategyBTests.DelayLongerThanRelayRetention_IsDelivered` are `[Explicit]`: each takes about 14–15 minutes and only runs when selected by name, for example
 `--filter "FullyQualifiedName~Retention_EndsMessagesKeptUnacked"`.
 
 The tests refuse to start if no project is configured. Running locally without a project is
@@ -460,6 +464,7 @@ described in an [appendix](#appendix-pubsub-emulator-limitations-and-quirks).
 | Subscription retention | 10 minutes to 31 days: 31 days accepted, 32 rejected ("must be between 10m and 744h") |
 | Subscription retention vs expiry | Retention longer than the expiry TTL is rejected (7 days vs 1 day) |
 | Retention ends unacked messages | With 10-minute retention, a message redelivered every minute (as in the Strategy B relay) was last delivered at age 10.2 min and never again. A message whose lease was extended every 20 s got no errors up to age 12.1 min, but never came back after a nack |
+| Retention expiry and dead-lettering | Messages that run out of retention are deleted, not dead-lettered. With 10-minute retention and `max_delivery_attempts = 100`, neither a message with its lease held to age 12 min nor one never pulled reached the dead-letter topic; a control message nacked 5 times with `max_delivery_attempts = 5` did |
 
 The attribute limits matter before the size limit does: the transport copies every NServiceBus header
 into an attribute, so a header over 1,024 bytes, such as a stack trace in fault headers, fails to publish.

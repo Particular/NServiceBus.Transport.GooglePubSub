@@ -136,6 +136,112 @@ public sealed class RealProjectProbeTests : StrategyTestBase
         }
     }
 
+    [Test]
+    [Explicit("Takes about 15 minutes. Needs SPIKE_GCP_PROJECT_NUMBER.")]
+    [Description("Shows whether a message that runs out of retention is forwarded to the dead-letter topic, " +
+                 "with its lease held and without ever being pulled. A control subscription checks forwarding works.")]
+    public async Task RetentionExpiry_IsNotDeadLettered()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+        var ct = cts.Token;
+
+        var deadLetterTopicId = $"expiry-dead-{Guid.NewGuid():N}";
+        await Fixture.CreateTopicIfMissing(deadLetterTopicId, ct);
+        await Fixture.CreateSubscriptionIfMissing(deadLetterTopicId, deadLetterTopicId, ct: ct);
+
+        DeadLetterPolicy DeadLetterAfter(int attempts) => new()
+        {
+            DeadLetterTopic = $"projects/{PubSubFixture.ProjectId}/topics/{deadLetterTopicId}",
+            MaxDeliveryAttempts = attempts
+        };
+
+        // 10-minute retention (the minimum), and 100 attempts so retention runs out long before the attempts do.
+        var expiring = new SubscriptionConfig { MessageRetention = TimeSpan.FromMinutes(10), DeadLetterPolicy = DeadLetterAfter(100) };
+        var (leaseTopic, leaseSub) = await Fixture.CreateTopicAndSubscriptionAsync("expiry-lease", expiring, ct);
+        var (idleTopic, idleSub) = await Fixture.CreateTopicAndSubscriptionAsync("expiry-idle", expiring, ct);
+        var (controlTopic, controlSub) = await Fixture.CreateTopicAndSubscriptionAsync(
+            "expiry-control", new SubscriptionConfig { DeadLetterPolicy = DeadLetterAfter(5) }, ct);
+
+        foreach (var sub in new[] { leaseSub, idleSub, controlSub })
+        {
+            await Fixture.GrantDeadLetterPermissionsAsync(deadLetterTopicId, sub, ct);
+        }
+
+        var client = await new SubscriberServiceApiClientBuilder { EmulatorDetection = EmulatorDetection.EmulatorOrProduction }.BuildAsync(ct);
+        SubscriptionName Name(string id) => SubscriptionName.FromProjectSubscription(PubSubFixture.ProjectId, id);
+
+        await Fixture.PublishAsync(leaseTopic, MessageFactory.Create("lease held"u8.ToArray()), ct);
+        await Fixture.PublishAsync(idleTopic, MessageFactory.Create("never pulled"u8.ToArray()), ct);
+        await Fixture.PublishAsync(controlTopic, MessageFactory.Create("control"u8.ToArray()), ct);
+        var publishedAt = DateTimeOffset.UtcNow;
+
+        var results = await Task.WhenAll(
+            LeaseHeldAsync(client, Name(leaseSub), ct),
+            NeverPulledAsync(client, Name(idleSub), publishedAt, ct),
+            NackUntilGoneAsync(client, Name(controlSub), ct));
+
+        var deadLettered = await Fixture.DrainAsync(deadLetterTopicId, count: 10, ct: ct);
+        var payloads = deadLettered.Select(m => m.Data.ToStringUtf8()).ToList();
+
+        foreach (var result in results)
+        {
+            TestContext.Out.WriteLine(result);
+        }
+
+        TestContext.Out.WriteLine($"Dead-letter topic received: [{string.Join(", ", payloads)}]");
+        foreach (var message in deadLettered)
+        {
+            TestContext.Out.WriteLine($"  '{message.Data.ToStringUtf8()}': " +
+                                      string.Join(", ", message.Attributes.Where(a => a.Key.StartsWith("CloudPubSub")).Select(a => $"{a.Key}={a.Value}")));
+        }
+
+        Assert.That(payloads, Does.Contain("control"), "Control message wasn't dead-lettered, so dead-lettering isn't working in this setup.");
+    }
+
+    // Never pull until well past retention, then see whether the message is still there.
+    static async Task<string> NeverPulledAsync(SubscriberServiceApiClient client, SubscriptionName sub, DateTimeOffset publishedAt, CancellationToken ct)
+    {
+        var checkAt = publishedAt + TimeSpan.FromMinutes(12);
+        await Task.Delay(checkAt - DateTimeOffset.UtcNow, ct);
+
+        var watchUntil = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(2);
+        while (DateTimeOffset.UtcNow < watchUntil)
+        {
+            var response = await client.PullAsync(sub, maxMessages: 1, ct);
+            if (response.ReceivedMessages.Count > 0)
+            {
+                await client.AcknowledgeAsync(sub, [response.ReceivedMessages[0].AckId], ct);
+                return "Never pulled: still delivered at age 12+ min";
+            }
+
+            await Task.Delay(1000, ct);
+        }
+
+        return "Never pulled: not delivered when pulled from age 12 to 14 min";
+    }
+
+    // Nack until the message stops coming back, which should mean it was forwarded to the dead-letter topic.
+    static async Task<string> NackUntilGoneAsync(SubscriberServiceApiClient client, SubscriptionName sub, CancellationToken ct)
+    {
+        var deliveries = 0;
+        var lastDeliveryAt = DateTimeOffset.UtcNow;
+        while (DateTimeOffset.UtcNow - lastDeliveryAt < TimeSpan.FromSeconds(30))
+        {
+            var response = await client.PullAsync(sub, maxMessages: 1, ct);
+            if (response.ReceivedMessages.Count == 0)
+            {
+                await Task.Delay(500, ct);
+                continue;
+            }
+
+            deliveries++;
+            lastDeliveryAt = DateTimeOffset.UtcNow;
+            await client.ModifyAckDeadlineAsync(sub, [response.ReceivedMessages[0].AckId], 0, ct);
+        }
+
+        return $"Control: nacked {deliveries} deliveries (max_delivery_attempts = 5)";
+    }
+
     // Let the ack deadline lapse every 60 s and catch the redelivery, as the Strategy B relay does.
     static async Task<string> RedeliveryHopsAsync(SubscriberServiceApiClient client, SubscriptionName sub, CancellationToken ct)
     {

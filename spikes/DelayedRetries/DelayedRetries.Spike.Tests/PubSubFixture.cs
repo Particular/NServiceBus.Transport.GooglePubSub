@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Api.Gax;
+using Google.Cloud.Iam.V1;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
@@ -115,6 +116,31 @@ public sealed class PubSubFixture : IAsyncDisposable
             createdSubscriptions.Add(subscriptionId);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists) { }
+    }
+
+    // On a real project, Pub/Sub only forwards dead letters if its service agent can publish to the
+    // dead-letter topic and subscribe to the source subscription. Granted on the test resources only.
+    public async Task GrantDeadLetterPermissionsAsync(string deadLetterTopicId, string sourceSubscriptionId, CancellationToken ct = default)
+    {
+        var projectNumber = Environment.GetEnvironmentVariable("SPIKE_GCP_PROJECT_NUMBER");
+        if (string.IsNullOrEmpty(projectNumber))
+        {
+            Assert.Inconclusive("Set SPIKE_GCP_PROJECT_NUMBER so the probe can grant the Pub/Sub service agent " +
+                                "access to the dead-letter topic.");
+        }
+
+        var serviceAgent = $"serviceAccount:service-{projectNumber}@gcp-sa-pubsub.iam.gserviceaccount.com";
+        var iam = publisherAdmin!.IAMPolicyClient;
+
+        await AddBindingAsync(iam, $"projects/{ProjectId}/topics/{deadLetterTopicId}", "roles/pubsub.publisher", serviceAgent, ct).ConfigureAwait(false);
+        await AddBindingAsync(iam, $"projects/{ProjectId}/subscriptions/{sourceSubscriptionId}", "roles/pubsub.subscriber", serviceAgent, ct).ConfigureAwait(false);
+    }
+
+    static async Task AddBindingAsync(IAMPolicyClient iam, string resource, string role, string member, CancellationToken ct)
+    {
+        var policy = await iam.GetIamPolicyAsync(new GetIamPolicyRequest { Resource = resource }, ct).ConfigureAwait(false);
+        policy.Bindings.Add(new Binding { Role = role, Members = { member } });
+        await iam.SetIamPolicyAsync(new SetIamPolicyRequest { Resource = resource, Policy = policy }, ct).ConfigureAwait(false);
     }
 
     public async Task PublishAsync(string topicId, PubsubMessage message, CancellationToken ct = default)

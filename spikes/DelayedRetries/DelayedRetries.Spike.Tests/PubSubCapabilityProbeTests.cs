@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Google.Cloud.Iam.V1;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf.WellKnownTypes;
 using NUnit.Framework;
@@ -149,7 +148,7 @@ public sealed class PubSubCapabilityProbeTests : StrategyTestBase
 
         if (!PubSubFixture.UsesEmulator)
         {
-            await GrantDeadLetterPermissionsAsync(dlTopicId, subId);
+            await Fixture.GrantDeadLetterPermissionsAsync(dlTopicId, subId, TestCancellation);
         }
 
         var client = await BuildSubscriberClientAsync(TestCancellation);
@@ -198,31 +197,6 @@ public sealed class PubSubCapabilityProbeTests : StrategyTestBase
                 TestContext.Out.WriteLine($"  {attr.Key} = {attr.Value}");
             }
         }
-    }
-
-    // On a real project, Pub/Sub only forwards dead letters if its service agent can publish to the
-    // dead-letter topic and subscribe to the source subscription. Granted on the test resources only.
-    async Task GrantDeadLetterPermissionsAsync(string deadLetterTopicId, string sourceSubscriptionId)
-    {
-        var projectNumber = Environment.GetEnvironmentVariable("SPIKE_GCP_PROJECT_NUMBER");
-        if (string.IsNullOrEmpty(projectNumber))
-        {
-            Assert.Inconclusive("Set SPIKE_GCP_PROJECT_NUMBER so the probe can grant the Pub/Sub service agent " +
-                                "access to the dead-letter topic.");
-        }
-
-        var serviceAgent = $"serviceAccount:service-{projectNumber}@gcp-sa-pubsub.iam.gserviceaccount.com";
-        var iam = Fixture.PublisherAdmin.IAMPolicyClient;
-
-        await AddBindingAsync(iam, $"projects/{PubSubFixture.ProjectId}/topics/{deadLetterTopicId}", "roles/pubsub.publisher", serviceAgent);
-        await AddBindingAsync(iam, $"projects/{PubSubFixture.ProjectId}/subscriptions/{sourceSubscriptionId}", "roles/pubsub.subscriber", serviceAgent);
-    }
-
-    async Task AddBindingAsync(IAMPolicyClient iam, string resource, string role, string member)
-    {
-        var policy = await iam.GetIamPolicyAsync(new GetIamPolicyRequest { Resource = resource }, TestCancellation);
-        policy.Bindings.Add(new Binding { Role = role, Members = { member } });
-        await iam.SetIamPolicyAsync(new SetIamPolicyRequest { Resource = resource, Policy = policy }, TestCancellation);
     }
 
     // -----------------------------------------------------------------------
