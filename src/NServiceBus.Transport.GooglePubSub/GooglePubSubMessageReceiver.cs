@@ -22,8 +22,12 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
     // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
-    // All of them feed the same onMessage/onError delegates below.
-    readonly ConcurrentDictionary<string, SubscriberClient> subscriberClients = new(StringComparer.Ordinal);
+    // All of them feed the same onMessage/onError delegates below. Lazy<Task<...>>, same pattern as
+    // the dispatcher's publisher cache: two event types can resolve to the same topic (e.g. a
+    // concrete event subscribed to directly and also via Topology.SubscribeTo<TBase, TConcrete>()),
+    // so SubscribeAll's parallel Subscribe calls can race to start a pump for the same subscription
+    // id - GetOrAdd makes only one of them actually build and start it.
+    readonly ConcurrentDictionary<string, Lazy<Task<SubscriberClient>>> subscriberClients = new(StringComparer.Ordinal);
 
     // SubscribeAll (triggered by the pipeline's auto-subscribe step) can run before StartReceive is
     // called by the host - subscriptions requested at that point are recorded here and only start
@@ -88,8 +92,10 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     /// </summary>
     internal async Task StopSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
     {
-        if (subscriberClients.TryRemove(subscriptionId, out var subscriberClient))
+        if (subscriberClients.TryRemove(subscriptionId, out var pump))
         {
+            var subscriberClient = await pump.Value.ConfigureAwait(false);
+
             await subscriberClient.StopAsync(new SubscriberClient.ShutdownOptions
             {
                 Timeout = TimeSpan.FromSeconds(15)
@@ -97,13 +103,11 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         }
     }
 
-    async Task StartPump(string subscriptionId, CancellationToken cancellationToken)
-    {
-        if (subscriberClients.ContainsKey(subscriptionId))
-        {
-            return;
-        }
+    Task StartPump(string subscriptionId, CancellationToken cancellationToken) =>
+        subscriberClients.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriberClient>>(() => BuildAndStartPump(subscriptionId, cancellationToken))).Value;
 
+    async Task<SubscriberClient> BuildAndStartPump(string subscriptionId, CancellationToken cancellationToken)
+    {
         var subscriptionName = SubscriptionName.FromProjectSubscription(projectId, subscriptionId);
 
         var subscriberClient = await new SubscriberClientBuilder
@@ -112,12 +116,12 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
             EmulatorDetection = EmulatorDetection.EmulatorOrProduction
         }.BuildAsync(cancellationToken).ConfigureAwait(false);
 
-        subscriberClients[subscriptionId] = subscriberClient;
-
         // StartAsync's returned task only completes once the client is stopped (via StopReceive/
         // StopSubscriptionPump); intentionally not awaited here, this method's job is just to get
         // the pump running.
         _ = subscriberClient.StartAsync(HandleMessage);
+
+        return subscriberClient;
     }
 
     async Task<SubscriberClient.Reply> HandleMessage(PubsubMessage message, CancellationToken cancellationToken)
