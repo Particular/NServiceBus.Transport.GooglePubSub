@@ -24,7 +24,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
-        Dispatcher = new GooglePubSubMessageDispatcher(transport.ProjectId);
+        Dispatcher = new GooglePubSubMessageDispatcher(transport.ProjectId, transport.Topology, transport.PublishBatchingSettings, transport.ThrowOnMissingTopicWhenPublishing);
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
         foreach (var receiveSetting in receiverSettings)
@@ -34,7 +34,10 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
                 receiveSetting.Id,
                 receiveAddress,
                 transport.ProjectId,
-                hostSettings.CriticalErrorAction);
+                hostSettings.CriticalErrorAction,
+                receiveSetting.UsePublishSubscribe,
+                transport.Topology,
+                hostSettings.SetupInfrastructure);
         }
 
         Receivers = receiverMap;
@@ -64,22 +67,23 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             EmulatorDetection = EmulatorDetection.EmulatorOrProduction
         }.BuildAsync(cancellationToken).ConfigureAwait(false);
 
-        // This endpoint's own input queue(s): topic + subscription.
+        // This endpoint's own input queue(s): topic + subscription (topic id == subscription id for queues).
         foreach (var address in receiveAddresses)
         {
             await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, transport.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
         }
 
         // The error queue(s): topic + subscription, so failed messages aren't silently dropped.
         foreach (var address in errorQueueAddresses)
         {
             await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, transport.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
         }
 
         // Destinations this endpoint sends to but doesn't own: only the topic.
         // The owning endpoint is responsible for creating its own subscription.
+        // This is to avoid a send erroring, but the message will still get lost if there is no subscription on the other end.
         foreach (var address in sendingAddresses.Except(receiveAddresses, StringComparer.Ordinal))
         {
             await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
@@ -98,16 +102,16 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // '-', '_', '.', '~', '+' or '%', 3-255 characters.
         var sb = new StringBuilder();
 
-        if (!string.IsNullOrEmpty(address.Qualifier))
+        if (address.Qualifier is { Length: > 0 } qualifier)
         {
-            sb.Append(address.Qualifier).Append('.');
+            sb.Append(qualifier).Append('.');
         }
 
         sb.Append(address.BaseAddress);
 
-        if (!string.IsNullOrEmpty(address.Discriminator))
+        if (address.Discriminator is { Length: > 0 } discriminator)
         {
-            sb.Append('-').Append(address.Discriminator);
+            sb.Append('-').Append(discriminator);
         }
 
         var transportAddress = sb.ToString();

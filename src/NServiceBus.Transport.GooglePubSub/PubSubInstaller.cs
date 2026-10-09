@@ -28,11 +28,17 @@ static class PubSubInstaller
         }
     }
 
-    public static async Task CreateSubscriptionIfMissing(SubscriberServiceApiClient admin, string projectId, string subscriptionId, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Creates a subscription on <paramref name="topicId"/>. For queues, <paramref name="topicId"/>
+    /// and <paramref name="subscriptionId"/> are the same address; for event subscriptions they
+    /// differ - the topic is per event type, the subscription is per (endpoint, event type).
+    /// </summary>
+    public static async Task CreateSubscriptionIfMissing(SubscriberServiceApiClient admin, string projectId, string topicId, string subscriptionId, CancellationToken cancellationToken = default)
     {
+        PubSubResourceName.Validate(topicId);
         PubSubResourceName.Validate(subscriptionId);
 
-        var topicName = TopicName.FromProjectTopic(projectId, subscriptionId);
+        var topicName = TopicName.FromProjectTopic(projectId, topicId);
         var subscriptionName = SubscriptionName.FromProjectSubscription(projectId, subscriptionId);
 
         var subscription = new Subscription
@@ -54,6 +60,24 @@ static class PubSubInstaller
             await admin.CreateSubscriptionAsync(subscription, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Deletes a subscription, e.g. when an endpoint unsubscribes from an event type it owns a
+    /// dedicated subscription for. Does not touch the subscription's topic - other endpoints may
+    /// still be publishing/subscribing to it.
+    /// </summary>
+    public static async Task DeleteSubscriptionIfExists(SubscriberServiceApiClient admin, string projectId, string subscriptionId, CancellationToken cancellationToken = default)
+    {
+        var subscriptionName = SubscriptionName.FromProjectSubscription(projectId, subscriptionId);
+
+        try
+        {
+            await admin.DeleteSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
         }
     }

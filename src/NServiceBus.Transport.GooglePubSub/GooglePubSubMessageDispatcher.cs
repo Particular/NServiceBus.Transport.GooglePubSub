@@ -8,41 +8,90 @@ using System.Threading.Tasks;
 using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
+using Grpc.Core;
+using NServiceBus.Logging;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher : IMessageDispatcher
+sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, BatchingSettings? publishBatchingSettings, bool throwOnMissingTopicWhenPublishing) : IMessageDispatcher
 {
-    readonly string projectId;
+    static readonly ILog Log = LogManager.GetLogger<GooglePubSubMessageDispatcher>();
 
-    // One long-lived PublisherClient per destination topic, built lazily and cached
-    // PublisherClient batches, so it's meant to be reused rather than created per dispatch.
+    // One long-lived PublisherClient per destination topic, built lazily and cached.
+    // Shared between unicast (queue) and multicast (event) destinations - Pub/Sub topics don't
+    // distinguish between the two, so there's no need for a separate cache per kind.
+    //
+    // This is also what gets this dispatcher real network-level batching "for free", the same way
+    // the ASB transport batches via ServiceBusMessageBatch/SendMessagesAsync: PublisherClient queues
+    // every PublishAsync call internally and flushes them as a single gRPC Publish RPC once a
+    // threshold is hit (100 messages / 1 MB / 10 ms of inactivity by default -
+    // PublisherClient.DefaultBatchingSettings, overridable via GooglePubSubTransport.PublishBatchingSettings),
+    // scoped per destination exactly like ASB's per-sender batches. Dispatch firing all of one call's
+    // operations via Task.WhenAll (below) means operations bound for the same topic queue into the
+    // same in-flight batch rather than each becoming a separate RPC - don't replace PublisherClient
+    // with raw PublisherServiceApiClient calls, or this goes away.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
-
-    public GooglePubSubMessageDispatcher(string projectId) => this.projectId = projectId;
 
     public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(outgoingMessages);
 
-        if (outgoingMessages.MulticastTransportOperations.Count > 0)
-        {
-            throw new NotSupportedException("The Google Pub/Sub transport does not support publish/subscribe yet.");
-        }
-
-        await Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, cancellationToken)))
+        await Task.WhenAll(
+            Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, cancellationToken))),
+            Task.WhenAll(outgoingMessages.MulticastTransportOperations.Select(operation => Publish(operation, cancellationToken))))
             .ConfigureAwait(false);
     }
 
     async Task Send(UnicastTransportOperation operation, CancellationToken cancellationToken)
+    {
+        ThrowIfDelayRequested(operation);
+
+        var publisher = await GetOrCreatePublisher(operation.Destination, cancellationToken).ConfigureAwait(false);
+        await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+    }
+
+    async Task Publish(MulticastTransportOperation operation, CancellationToken cancellationToken)
+    {
+        ThrowIfDelayRequested(operation);
+
+        // Unlike queue topics (created by installers from the statically-known receive/sending
+        // addresses), there's no static list of every event type this endpoint might ever publish,
+        // so there's nothing to proactively create here. Infrastructure (topics/subscriptions) is
+        // expected to be provisioned ahead of deployment - so the
+        // dispatcher never self-heals a missing topic (which would also require runtime create
+        // permissions this transport otherwise has no reason to assume are granted).
+        var topicId = topology.GetPublishTopic(operation.MessageType);
+        var publisher = await GetOrCreatePublisher(topicId, cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        {
+            // An event with no subscribers yet may simply not
+            // have its topic provisioned, which isn't a reason to fail the whole dispatch - unlike a
+            // missing queue in Send, where the destination is a specific endpoint that is always
+            // expected to exist.
+            if (throwOnMissingTopicWhenPublishing)
+            {
+                throw;
+            }
+
+            Log.Warn($"Skipping publish of message type '{operation.MessageType.FullName}' to topic '{topicId}' because the topic does not exist.", ex);
+        }
+    }
+
+    static void ThrowIfDelayRequested(IOutgoingTransportOperation operation)
     {
         if (operation.Properties.DelayDeliveryWith is not null || operation.Properties.DoNotDeliverBefore is not null)
         {
             throw new NotSupportedException(
                 $"The Google Pub/Sub transport does not support delayed delivery yet. Remove the requested delay for message '{operation.Message.MessageId}'.");
         }
+    }
 
-        var publisher = await GetOrCreatePublisher(operation.Destination, cancellationToken).ConfigureAwait(false);
-
+    static PubsubMessage BuildPubsubMessage(IOutgoingTransportOperation operation)
+    {
         var pubSubMessage = new PubsubMessage
         {
             Data = ByteString.CopyFrom(operation.Message.Body.Span)
@@ -55,7 +104,7 @@ sealed class GooglePubSubMessageDispatcher : IMessageDispatcher
             pubSubMessage.Attributes[header.Key] = header.Value;
         }
 
-        await publisher.PublishAsync(pubSubMessage).ConfigureAwait(false);
+        return pubSubMessage;
     }
 
     Task<PublisherClient> GetOrCreatePublisher(string destination, CancellationToken cancellationToken) =>
@@ -70,7 +119,8 @@ sealed class GooglePubSubMessageDispatcher : IMessageDispatcher
         return await new PublisherClientBuilder
         {
             TopicName = topicName,
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
+            EmulatorDetection = EmulatorDetection.EmulatorOrProduction,
+            Settings = publishBatchingSettings is null ? null : new() { BatchingSettings = publishBatchingSettings }
         }.BuildAsync(cancellationToken).ConfigureAwait(false);
     }
 }
