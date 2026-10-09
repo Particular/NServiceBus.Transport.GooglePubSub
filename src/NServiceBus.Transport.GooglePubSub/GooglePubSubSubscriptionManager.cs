@@ -32,13 +32,8 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
 
         if (!setupInfrastructure)
         {
-            // Infrastructure is expected to already be provisioned ahead of deployment - see the
-            // transport's design notes - so just start pumping, the same way the receiver's own
-            // queue pump never tries to create its subscription either. Attempting
-            // CreateTopicIfMissing/CreateSubscriptionIfMissing here regardless of this flag would
-            // break a locked-down deployment outright: a runtime identity with only publish/subscribe
-            // IAM roles gets PermissionDenied from a Create call even when the resource already
-            // exists, since IAM rejects the call before it ever checks for that.
+            // Infrastructure is expected to already be provisioned ahead of deployment - so just start pumping,
+            // the same way the receiver's own queue pump never tries to create its subscription either.
             await Task.WhenAll(topicIds.Select(topicId => receiver.AddSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken))).ConfigureAwait(false);
             return;
         }
@@ -66,9 +61,24 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
         await receiver.AddSubscriptionPump(subscriptionId, cancellationToken).ConfigureAwait(false);
     }
 
-    Task Unsubscribe(Type eventType, CancellationToken cancellationToken) =>
-        Task.WhenAll(topology.GetSubscribeTopics(eventType)
-            .Select(topicId => receiver.StopSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken)));
+    async Task Unsubscribe(Type eventType, CancellationToken cancellationToken)
+    {
+        var subscriptionIds = topology.GetSubscribeTopics(eventType).Select(BuildSubscriptionId).ToArray();
+
+        await Task.WhenAll(subscriptionIds.Select(subscriptionId => receiver.StopSubscriptionPump(subscriptionId, cancellationToken))).ConfigureAwait(false);
+
+        if (!setupInfrastructure)
+        {
+            return;
+        }
+
+        var subscriberAdmin = await new SubscriberServiceApiClientBuilder
+        {
+            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
+        }.BuildAsync(cancellationToken).ConfigureAwait(false);
+
+        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, projectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
+    }
 
     // Keyed by topic, not event type: a base/interface type can map to several topics, and each
     // needs its own globally-unique Pub/Sub subscription id (subscriptions aren't scoped per-topic
