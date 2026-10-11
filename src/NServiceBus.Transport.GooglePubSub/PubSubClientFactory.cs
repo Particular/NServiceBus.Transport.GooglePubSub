@@ -1,6 +1,7 @@
 namespace Transport.GooglePubSub;
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Api.Gax;
@@ -94,10 +95,34 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     }
 
     Task<TClient> BuildAsync<TClient>(ClientBuilderBase<TClient> builder, CancellationToken cancellationToken)
-        where TClient : class =>
-        serviceProvider is not null
-            ? builder.BuildAsync(serviceProvider, cancellationToken)
-            : builder.BuildAsync(cancellationToken);
+        where TClient : class
+    {
+        if (serviceProvider is not null)
+        {
+            EnsureGrpcChannelLogging(builder);
+            return builder.BuildAsync(serviceProvider, cancellationToken);
+        }
+        return builder.BuildAsync(cancellationToken);
+    }
+
+    // When no GrpcAdapter is registered in DI, wire ServiceProvider into the default adapter so
+    // GrpcChannel can resolve ILoggerFactory from the host. When the user registers their own
+    // adapter (e.g. via AddGrpcNetClientAdapter), Configure(IServiceProvider) picks it up instead
+    // and this method is a no-op because the builder's GrpcAdapter remains null here.
+    void EnsureGrpcChannelLogging<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
+    {
+        if (builder.GrpcAdapter is not null)
+        {
+            return;
+        }
+
+        if (serviceProvider!.GetService(typeof(IEnumerable<GrpcAdapter>)) is not IEnumerable<GrpcAdapter> registered
+            || !registered.GetEnumerator().MoveNext())
+        {
+            builder.GrpcAdapter = GrpcNetClientAdapter.Default
+                .WithAdditionalOptions(opts => opts.ServiceProvider = serviceProvider);
+        }
+    }
 
     BatchingSettings? BuildBatchingSettings() =>
         transport.MaxOutstandingMessages.HasValue || transport.MaxOutstandingBytes.HasValue || transport.PublishDelay.HasValue

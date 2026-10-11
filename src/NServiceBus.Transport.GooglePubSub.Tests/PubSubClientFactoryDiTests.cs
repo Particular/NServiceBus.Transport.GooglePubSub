@@ -38,16 +38,18 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
         };
 
         [Test]
-        public async Task WithServiceProvider_GaxQueriesItForGrpcAdapter()
+        public async Task WithServiceProvider_QueriesForGrpcAdapterToEnsureLogging()
         {
             var recorder = new RecordingServiceProvider();
             var factory = new PubSubClientFactory(ProductionTransport(), recorder);
 
             await IgnoringBuildFailure(ct => factory.CreatePublisherAdminAsync(ct), CancellationToken.None).ConfigureAwait(false);
 
-            // GAX resolves adapters as IEnumerable<GrpcAdapter>, not GrpcAdapter directly.
+            // The factory checks IEnumerable<GrpcAdapter> to decide whether to wire ServiceProvider
+            // into the default adapter for gRPC channel logging. When none is registered, it sets
+            // the adapter itself rather than leaving it to GAX's Configure(IServiceProvider).
             Assert.That(recorder.RequestedTypes, Contains.Item(typeof(IEnumerable<GrpcAdapter>)),
-                "GAX should query DI for IEnumerable<GrpcAdapter> when a service provider is available.");
+                "Factory should query DI for IEnumerable<GrpcAdapter> to determine whether to auto-wire gRPC channel logging.");
         }
 
         [Test]

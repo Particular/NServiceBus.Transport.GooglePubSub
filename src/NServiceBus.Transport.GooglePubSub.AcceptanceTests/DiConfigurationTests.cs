@@ -65,8 +65,9 @@ public class DiConfigurationTests
 
         var appBuilder = Host.CreateApplicationBuilder();
 
-        // Sets GrpcChannelOptions.ServiceProvider so GrpcChannel resolves ILoggerFactory from
-        // the host — the only thing this registration does. Not required for credentials.
+        // The transport wires ServiceProvider automatically when no adapter is registered, so
+        // AddGrpcNetClientAdapter() is not required for logging. Register it explicitly only
+        // when custom GrpcChannelOptions are needed (e.g. interceptors, message size limits).
         appBuilder.Services.AddGrpcNetClientAdapter();
 
         appBuilder.Services.AddSingleton(received);
@@ -108,9 +109,9 @@ public class DiConfigurationTests
         appBuilder.Logging.AddProvider(logCapture);
         appBuilder.Logging.AddFilter("Grpc", LogLevel.Debug);
 
-        // AddGrpcNetClientAdapter sets GrpcChannelOptions.ServiceProvider so GrpcChannel can
-        // resolve ILoggerFactory from the host. Without it, gRPC uses a no-op logger and
-        // nothing is captured. Credentials are resolved separately and work either way.
+        // When the user registers an adapter, the factory defers to it. When none is registered
+        // the factory wires ServiceProvider into the default adapter automatically, so Grpc.*
+        // logs always flow through the host's ILoggerFactory.
         appBuilder.Services.AddGrpcNetClientAdapter();
 
         appBuilder.Services.AddSingleton(received);
@@ -174,6 +175,29 @@ public class DiConfigurationTests
                 Func<TState, Exception?, string> formatter) =>
                 entries.Add(new LogEntry(category, logLevel, formatter(state, exception)));
         }
+    }
+
+    [Test]
+    public async Task GrpcLogging_WorksWithoutAddGrpcNetClientAdapter()
+    {
+        var received = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logCapture = new CapturingLoggerProvider();
+
+        var appBuilder = Host.CreateApplicationBuilder();
+        appBuilder.Logging.AddProvider(logCapture);
+        appBuilder.Logging.AddFilter("Grpc", LogLevel.Debug);
+
+        // No AddGrpcNetClientAdapter() call — the transport should auto-wire ServiceProvider
+        // into the default GrpcNetClientAdapter so logging works without explicit registration.
+        appBuilder.Services.AddSingleton(received);
+        var transport = new GooglePubSubTransport { ProjectId = ProjectId };
+        appBuilder.Services.AddNServiceBusEndpoint(BuildEndpointConfig("AcceptanceTests.GrpcLoggingAutoWire", transport));
+
+        await RunAndVerify(appBuilder, received, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.That(logCapture.Entries, Has.Some.Matches<LogEntry>(e =>
+            e.Category.StartsWith("Grpc.", StringComparison.Ordinal)),
+            "gRPC log entries should flow through the host's ILoggerFactory even without AddGrpcNetClientAdapter().");
     }
 
     record LogEntry(string Category, LogLevel Level, string Message);
