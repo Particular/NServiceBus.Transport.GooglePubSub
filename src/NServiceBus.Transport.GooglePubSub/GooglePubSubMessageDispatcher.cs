@@ -5,14 +5,13 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Grpc.Core;
 using NServiceBus.Logging;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, BatchingSettings? publishBatchingSettings, bool throwOnMissingTopicWhenPublishing) : IMessageDispatcher
+sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, PubSubClientFactory factory, bool throwOnMissingTopicWhenPublishing) : IMessageDispatcher
 {
     static readonly ILog Log = LogManager.GetLogger<GooglePubSubMessageDispatcher>();
 
@@ -39,6 +38,33 @@ sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology
             Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, cancellationToken))),
             Task.WhenAll(outgoingMessages.MulticastTransportOperations.Select(operation => Publish(operation, cancellationToken))))
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Flushes and shuts down all cached <see cref="PublisherClient"/> instances. Called during
+    /// transport shutdown so that buffered messages are not silently discarded.
+    /// </summary>
+    public async Task ShutdownAsync(CancellationToken cancellationToken = default)
+    {
+        var shutdowns = publishers.Values
+            .Where(lazy => lazy.IsValueCreated)
+            .Select(lazy => ShutdownPublisherAsync(lazy.Value, cancellationToken));
+
+        await Task.WhenAll(shutdowns).ConfigureAwait(false);
+        publishers.Clear();
+    }
+
+    static async Task ShutdownPublisherAsync(Task<PublisherClient> publisherTask, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var publisher = await publisherTask.ConfigureAwait(false);
+            await publisher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            Log.Warn("Error shutting down a PublisherClient during transport shutdown.", ex);
+        }
     }
 
     async Task Send(UnicastTransportOperation operation, CancellationToken cancellationToken)
@@ -110,17 +136,10 @@ sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology
     Task<PublisherClient> GetOrCreatePublisher(string destination, CancellationToken cancellationToken) =>
         publishers.GetOrAdd(destination, dest => new Lazy<Task<PublisherClient>>(() => BuildPublisher(dest, cancellationToken))).Value;
 
-    async Task<PublisherClient> BuildPublisher(string destination, CancellationToken cancellationToken)
+    Task<PublisherClient> BuildPublisher(string destination, CancellationToken cancellationToken)
     {
         PubSubResourceName.Validate(destination);
-
         var topicName = TopicName.FromProjectTopic(projectId, destination);
-
-        return await new PublisherClientBuilder
-        {
-            TopicName = topicName,
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction,
-            Settings = publishBatchingSettings is null ? null : new() { BatchingSettings = publishBatchingSettings }
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
+        return factory.CreatePublisherClientAsync(topicName, cancellationToken);
     }
 }

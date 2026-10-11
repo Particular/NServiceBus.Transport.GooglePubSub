@@ -3,9 +3,17 @@ namespace Transport.GooglePubSub
 {
     public class GooglePubSubTransport : NServiceBus.Transport.TransportDefinition
     {
-        public GooglePubSubTransport(string projectId) { }
-        public string ProjectId { get; }
-        public Google.Api.Gax.BatchingSettings? PublishBatchingSettings { get; set; }
+        public GooglePubSubTransport() { }
+        public System.Action<Google.Cloud.PubSub.V1.PublisherClientBuilder>? CustomizePublisherClient { get; set; }
+        public System.Action<Google.Cloud.PubSub.V1.PublisherServiceApiClientBuilder>? CustomizePublisherServiceApiClient { get; set; }
+        public System.Action<Google.Cloud.PubSub.V1.SubscriberClientBuilder>? CustomizeSubscriberClient { get; set; }
+        public System.Action<Google.Cloud.PubSub.V1.SubscriberServiceApiClientBuilder>? CustomizeSubscriberServiceApiClient { get; set; }
+        public Google.Api.Gax.EmulatorDetection EmulatorDetection { get; set; }
+        public string? Endpoint { get; set; }
+        public long? MaxOutstandingBytes { get; set; }
+        public long? MaxOutstandingMessages { get; set; }
+        public string? ProjectId { get; set; }
+        public System.TimeSpan? PublishDelay { get; set; }
         public bool ThrowOnMissingTopicWhenPublishing { get; set; }
         public Transport.GooglePubSub.PubSubEventTopology Topology { get; }
         public override System.Collections.Generic.IReadOnlyCollection<NServiceBus.TransportTransactionMode> GetSupportedTransactionModes() { }

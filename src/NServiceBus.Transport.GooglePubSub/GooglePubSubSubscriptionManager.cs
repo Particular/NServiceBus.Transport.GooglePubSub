@@ -5,7 +5,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
-using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using NServiceBus.Extensibility;
 using NServiceBus.Transport;
@@ -15,7 +14,7 @@ using NServiceBus.Unicast.Messages;
 /// Creates topics/subscriptions for event types this receiver's endpoint subscribes to, and tells
 /// the receiver which subscriptions to pump messages from.
 /// </summary>
-sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure) : ISubscriptionManager
+sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory) : ISubscriptionManager
 {
     public Task SubscribeAll(MessageMetadata[] eventTypes, ContextBag context, CancellationToken cancellationToken = default) =>
         Task.WhenAll(eventTypes.Select(eventType => Subscribe(eventType.MessageType, cancellationToken)));
@@ -38,15 +37,8 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
             return;
         }
 
-        var publisherAdmin = await new PublisherServiceApiClientBuilder
-        {
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
-
-        var subscriberAdmin = await new SubscriberServiceApiClientBuilder
-        {
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
+        var publisherAdmin = await factory.CreatePublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberAdmin = await factory.CreateSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
         await Task.WhenAll(topicIds.Select(topicId => Subscribe(topicId, publisherAdmin, subscriberAdmin, cancellationToken))).ConfigureAwait(false);
     }
@@ -72,10 +64,7 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
             return;
         }
 
-        var subscriberAdmin = await new SubscriberServiceApiClientBuilder
-        {
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberAdmin = await factory.CreateSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
         await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, projectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
     }
