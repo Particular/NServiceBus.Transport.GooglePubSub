@@ -20,7 +20,15 @@ The high-level registration methods require a topic or subscription during servi
 
 The transport also needs a project ID to build resource names. Google client builders require a fully qualified `TopicName` or `SubscriptionName`. Runtime metadata only identifies the current Google Cloud project. It cannot identify another project that hosts the Pub/Sub resources.
 
-Authentication does not identify resource ownership. An identity from one project can access resources in another. A quota project identifies billing and quota, not the location of topics and subscriptions.
+Authentication does not identify resource ownership. Google documents [cross-project communication](https://cloud.google.com/pubsub/docs/access-control), where a service account from one project publishes to a topic in another, and [cross-project subscriptions](https://cloud.google.com/pubsub/docs/create-subscription). Pub/Sub [attributes quota and billing](https://cloud.google.com/pubsub/quotas) to different projects:
+
+| Concern | Project |
+|---|---|
+| Topics and subscriptions | The project in the resource name |
+| Billing | Always the project that contains the resource |
+| Quota | The project associated with the credentials, unless the caller sets a quota project |
+
+The credential's project therefore cannot stand in for the resource project.
 
 GAX can resolve `ChannelCredentials`, `ICredential`, or `GoogleCredential` when a builder receives an `IServiceProvider`. [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials) provides the fallback when no credential is registered.
 
