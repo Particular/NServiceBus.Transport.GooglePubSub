@@ -107,7 +107,7 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
             services.AddLogging(builder => builder.AddProvider(logCapture).SetMinimumLevel(LogLevel.Debug));
 
             var serviceProvider = services.BuildServiceProvider();
-            var transport = ProductionTransport(endpoint: "http://ignored.com/withpath");
+            var transport = ProductionTransport(endpoint: "http://example.invalid/withpath");
             var factory = new PubSubClientFactory(transport, serviceProvider);
 
             await factory.CreatePublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
@@ -124,7 +124,7 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
             services.AddGrpcNetClientAdapter();
 
             var serviceProvider = services.BuildServiceProvider();
-            var transport = ProductionTransport(endpoint: "http://ignored.com/withpath");
+            var transport = ProductionTransport(endpoint: "http://example.invalid/withpath");
             var factory = new PubSubClientFactory(transport, serviceProvider);
 
             await factory.CreatePublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
