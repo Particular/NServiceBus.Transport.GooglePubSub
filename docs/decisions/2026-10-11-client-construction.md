@@ -60,6 +60,7 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 - The four `Customize*` callbacks provide access to each Google client builder.
 - Users register `AddGrpcNetClientAdapter` only when they need custom `GrpcChannelOptions` or another adapter.
 - GAX also applies a registered `Google.Api.Gax.Grpc.GrpcChannelOptions` and a registered `CallInvoker`. A `CallInvoker` replaces channel creation, so GAX rejects it when `Endpoint` or credentials are also set.
+- `Grpc.Net.Client` logs every non-OK status at `Information`, which is the host's default level. This includes statuses the transport handles: `AlreadyExists` during installation and `NotFound` for unprovisioned event topics. Users who find these entries noisy can set the `Grpc.Net.Client` category to `Warning`. Connection and call diagnostics use `Debug` and `Trace`, so they appear only when users lower the level.
 
 ## Alternative approaches
 
