@@ -9,6 +9,7 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
     using Google.Api.Gax;
     using Google.Api.Gax.Grpc;
     using Google.Apis.Auth.OAuth2;
+    using Google.Cloud.PubSub.V1;
     using Grpc.Core;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
@@ -151,6 +152,84 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
             Assert.That(optionsApplied, Is.True);
         }
 
+        [Test]
+        public async Task RegisteredRestAdapterOnly_DoesNotDisableGrpcLogging()
+        {
+            var logCapture = new CapturingLoggerProvider();
+            var services = new ServiceCollection();
+            services.AddLogging(builder => builder.AddProvider(logCapture).SetMinimumLevel(LogLevel.Debug));
+            services.AddRestGrpcAdapter();
+
+            var serviceProvider = services.BuildServiceProvider();
+            var transport = ProductionTransport(endpoint: "http://example.invalid/withpath");
+            var factory = new PubSubClientFactory(transport, serviceProvider);
+
+            await factory.CreatePublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(logCapture.Categories, Contains.Item("Grpc.Net.Client.GrpcChannel"));
+        }
+
+        [Test]
+        public async Task RegisteredGrpcCoreAdapter_IsNotReplaced()
+        {
+            var services = new ServiceCollection();
+            services.AddGrpcCoreAdapter();
+
+            var factory = new PubSubClientFactory(ProductionTransport(), services.BuildServiceProvider());
+
+            // The test project does not reference Grpc.Core, so GAX fails only when it uses GrpcCoreAdapter.
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => factory.CreatePublisherAdminAsync(CancellationToken.None)).ConfigureAwait(false);
+
+            Assert.That(exception!.Message, Does.Contain("Grpc.Core"));
+        }
+
+        [Test]
+        public async Task RegisteredGrpcChannelOptions_AreApplied()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(GrpcChannelOptions.Empty.WithMaxReceiveMessageSize(10));
+
+            var captured = await BuildPublisherAdminAndCaptureBuilder(services, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(captured.GrpcChannelOptions?.MaxReceiveMessageSize, Is.EqualTo(10));
+        }
+
+        [Test]
+        public async Task RegisteredCallInvoker_TakesPrecedence()
+        {
+            var callInvoker = new UnusedCallInvoker();
+            var services = new ServiceCollection();
+            services.AddSingleton<CallInvoker>(callInvoker);
+
+            PublisherServiceApiClientBuilder? captured = null;
+            var transport = new GooglePubSubTransport
+            {
+                EmulatorDetection = EmulatorDetection.ProductionOnly,
+                CustomizePublisherServiceApiClient = builder => captured = builder
+            };
+            var factory = new PubSubClientFactory(transport, services.BuildServiceProvider());
+
+            await factory.CreatePublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(captured?.CallInvoker, Is.SameAs(callInvoker));
+        }
+
+        static async Task<PublisherServiceApiClientBuilder> BuildPublisherAdminAndCaptureBuilder(IServiceCollection services, CancellationToken cancellationToken)
+        {
+            PublisherServiceApiClientBuilder? captured = null;
+            var transport = ProductionTransport(configureCredentials: false);
+            transport.CustomizePublisherServiceApiClient = builder =>
+            {
+                captured = builder;
+                builder.ChannelCredentials = ChannelCredentials.Insecure;
+            };
+
+            var factory = new PubSubClientFactory(transport, services.BuildServiceProvider());
+            await factory.CreatePublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+
+            return captured ?? throw new InvalidOperationException("The builder callback was not invoked.");
+        }
+
         sealed class RecordingServiceProvider : IServiceProvider
         {
             public List<Type> RequestedTypes { get; } = [];
@@ -171,6 +250,24 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
                 RequestedTypes.Add(serviceType);
                 return inner.GetService(serviceType);
             }
+        }
+
+        sealed class UnusedCallInvoker : CallInvoker
+        {
+            public override TResponse BlockingUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+                throw new NotSupportedException();
+
+            public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+                throw new NotSupportedException();
+
+            public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+                throw new NotSupportedException();
+
+            public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+                throw new NotSupportedException();
+
+            public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+                throw new NotSupportedException();
         }
 
         sealed class CapturingLoggerProvider : ILoggerProvider

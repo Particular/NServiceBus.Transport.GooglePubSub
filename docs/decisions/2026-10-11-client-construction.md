@@ -46,7 +46,7 @@ The factory calls `ClientBuilderBase<T>.BuildAsync(IServiceProvider, Cancellatio
 
 Initialization fails when none of these sources provides a project ID.
 
-The factory connects gRPC channel logging to the NServiceBus service provider when the application has not registered a `GrpcAdapter`. An explicitly configured or registered adapter takes precedence.
+The factory connects gRPC channel logging to the NServiceBus service provider when the application has not registered a gRPC transport adapter. An explicitly configured adapter, or a registered `GrpcNetClientAdapter` or `GrpcCoreAdapter`, takes precedence. A registered `RestGrpcAdapter` does not, because Pub/Sub clients use gRPC and GAX skips that adapter.
 
 Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15).
 
@@ -59,6 +59,7 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 - The factory uses ADC when no service provider is available.
 - The four `Customize*` callbacks provide access to each Google client builder.
 - Users register `AddGrpcNetClientAdapter` only when they need custom `GrpcChannelOptions` or another adapter.
+- GAX also applies a registered `Google.Api.Gax.Grpc.GrpcChannelOptions` and a registered `CallInvoker`. A `CallInvoker` replaces channel creation, so GAX rejects it when `Endpoint` or credentials are also set.
 
 ## Alternative approaches
 

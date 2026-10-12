@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Api.Gax;
@@ -90,18 +91,19 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     // GAX needs the service provider on its adapter to route Grpc.Net.Client logs through NServiceBus logging.
     void EnsureGrpcChannelLogging<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
     {
-        if (builder.GrpcAdapter is not null)
+        if (builder.GrpcAdapter is not null || HasRegisteredGrpcTransportAdapter())
         {
             return;
         }
 
-        if (serviceProvider!.GetService(typeof(IEnumerable<GrpcAdapter>)) is not IEnumerable<GrpcAdapter> registered
-            || !registered.GetEnumerator().MoveNext())
-        {
-            builder.GrpcAdapter = GrpcNetClientAdapter.Default
-                .WithAdditionalOptions(opts => opts.ServiceProvider = serviceProvider);
-        }
+        builder.GrpcAdapter = GrpcNetClientAdapter.Default
+            .WithAdditionalOptions(opts => opts.ServiceProvider = serviceProvider);
     }
+
+    // Pub/Sub clients require a gRPC transport. GAX skips incompatible adapters such as RestGrpcAdapter.
+    bool HasRegisteredGrpcTransportAdapter() =>
+        serviceProvider!.GetService(typeof(IEnumerable<GrpcAdapter>)) is IEnumerable<GrpcAdapter> adapters
+        && adapters.Any(adapter => adapter is GrpcNetClientAdapter or GrpcCoreAdapter);
 
     BatchingSettings? BuildBatchingSettings() =>
         transport.MaxOutstandingMessages.HasValue || transport.MaxOutstandingBytes.HasValue || transport.PublishDelay.HasValue
