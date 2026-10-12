@@ -15,8 +15,7 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
-- [Resolve credentials through dependency injection](decisions/2026-10-10-credential-resolution.md) — why the transport has no credential property
-- [Let the transport construct Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction and project selection
+- [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
 
 ## Decisions and rationale
 

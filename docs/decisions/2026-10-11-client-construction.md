@@ -1,4 +1,4 @@
-# Let the transport construct Google Cloud clients
+# Construct and configure Google Cloud clients
 
 ## Context
 
@@ -22,11 +22,21 @@ The transport also needs a project ID to build resource names. Google client bui
 
 Authentication does not identify resource ownership. An identity from one project can access resources in another. A quota project identifies billing and quota, not the location of topics and subscriptions.
 
-`HostSettings.ServiceProvider` can be `null` during transport tests. Client construction must therefore work without DI.
+GAX can resolve `ChannelCredentials`, `ICredential`, or `GoogleCredential` when a builder receives an `IServiceProvider`. [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials) provides the fallback when no credential is registered.
+
+`HostSettings.ServiceProvider` can be `null` during transport tests. Client construction must therefore work without dependency injection (DI).
 
 ## Decision
 
 `PubSubClientFactory` constructs every Google Cloud client used by the transport. The transport does not resolve pre-built clients from DI.
+
+`GooglePubSubTransport` does not expose a credential property. Hosted applications register credentials in DI:
+
+```csharp
+services.AddSingleton(GoogleCredential.FromJson(json));
+```
+
+The factory calls `ClientBuilderBase<T>.BuildAsync(IServiceProvider, CancellationToken)` when DI is available. GAX then resolves credentials, logging, and a registered `GrpcAdapter`. Without DI, the factory calls `BuildAsync(CancellationToken)` and GAX uses ADC.
 
 `GooglePubSubTransport.ProjectId` identifies the project that contains the Pub/Sub resources. The transport uses these sources in order when the property is empty:
 
@@ -36,22 +46,25 @@ Authentication does not identify resource ownership. An identity from one projec
 
 Initialization fails when none of these sources provides a project ID.
 
-The factory calls `ClientBuilderBase<T>.BuildAsync(IServiceProvider, CancellationToken)` when DI is available. GAX then resolves credentials, logging, and a registered `GrpcAdapter`. Without DI, the factory calls `BuildAsync(CancellationToken)`.
-
 The factory connects gRPC channel logging to the NServiceBus service provider when the application has not registered a `GrpcAdapter`. An explicitly configured or registered adapter takes precedence.
 
 Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15).
 
 ## Consequences
 
-- Admin and high-level clients share the transport's endpoint, emulator policy, project ID, and credential resolution path.
-- Users can bind deployment settings to `GooglePubSubTransport` without binding credentials.
+- Admin and high-level clients share the endpoint, emulator policy, project ID, and credential resolution path.
+- Credentials stay outside configuration binding and the transport object.
+- GAX controls credential precedence and token refresh.
 - Google runtime project discovery remains a fallback for deployments hosted on Google Cloud.
 - The factory uses ADC when no service provider is available.
 - The four `Customize*` callbacks provide access to each Google client builder.
 - Users register `AddGrpcNetClientAdapter` only when they need custom `GrpcChannelOptions` or another adapter.
 
 ## Alternative approaches
+
+### Expose a credential property
+
+A `Credential` property would duplicate GAX credential resolution in hosted applications. It would also put a runtime authentication object on a configuration model. ADC covers environments without a service provider.
 
 ### Register high-level clients through DI
 
