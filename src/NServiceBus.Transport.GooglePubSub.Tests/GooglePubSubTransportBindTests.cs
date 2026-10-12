@@ -7,11 +7,6 @@ namespace NServiceBus.Transport.GooglePubSub.Tests
     using Microsoft.Extensions.Configuration;
     using NUnit.Framework;
 
-    /// <summary>
-    /// Demonstrates and verifies the standard IConfiguration.Bind approach for configuring
-    /// the transport from appsettings.json (or any other configuration source) without any
-    /// transport-specific factory method.
-    /// </summary>
     [TestFixture]
     public class GooglePubSubTransportBindTests
     {

@@ -27,14 +27,14 @@ public class GooglePubSubTransport : TransportDefinition
     }
 
     /// <summary>
-    /// The Google Cloud project that hosts the Pub/Sub topics and subscriptions. When <c>null</c>
-    /// (the default), the project ID is resolved at startup in this order:
+    /// The Google Cloud project that contains the Pub/Sub topics and subscriptions. When <c>null</c>,
+    /// the transport resolves the project ID at startup in this order:
     /// <list type="number">
     /// <item>The <c>GOOGLE_CLOUD_PROJECT</c> environment variable.</item>
     /// <item>The <c>GCLOUD_PROJECT</c> environment variable.</item>
-    /// <item>The GCE / GKE / Cloud Run instance metadata server.</item>
+    /// <item>The GCE, GKE, Cloud Run, or App Engine metadata server.</item>
     /// </list>
-    /// When talking to the local Pub/Sub emulator any non-empty value is accepted.
+    /// The local Pub/Sub emulator accepts any non-empty value.
     /// </summary>
     public string? ProjectId { get; set; }
 
@@ -64,9 +64,8 @@ public class GooglePubSubTransport : TransportDefinition
     public TimeSpan? PublishDelay { get; set; }
 
     /// <summary>
-    /// Overrides the default transport behavior on message publishing and rethrows the underlying
-    /// exception if the destination topic doesn't exist, instead of logging a warning and skipping
-    /// the publish. Only applies to publishing events - sending to a missing queue always throws.
+    /// Rethrows the underlying exception when an event destination does not exist.
+    /// The default logs a warning and skips the publish. Sending to a missing queue always throws.
     /// </summary>
     public bool ThrowOnMissingTopicWhenPublishing { get; set; }
 
@@ -89,36 +88,26 @@ public class GooglePubSubTransport : TransportDefinition
     public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.EmulatorOrProduction;
 
     /// <summary>
-    /// An optional callback to further configure the <see cref="PublisherServiceApiClientBuilder"/>
-    /// used to build the admin client for creating and managing topics. Invoked after the transport's
-    /// own settings (<see cref="Endpoint"/>, <see cref="EmulatorDetection"/>) are applied;
-    /// settings in the callback take priority over the transport-level properties.
+    /// Configures the <see cref="PublisherServiceApiClientBuilder"/> used for topic administration.
+    /// The callback runs after <see cref="Endpoint"/> and <see cref="EmulatorDetection"/> are applied.
     /// </summary>
     public Action<PublisherServiceApiClientBuilder>? CustomizePublisherServiceApiClient { get; set; }
 
     /// <summary>
-    /// An optional callback to further configure the <see cref="SubscriberServiceApiClientBuilder"/>
-    /// used to build the admin client for creating and managing subscriptions. Invoked after the
-    /// transport's own settings are applied; see <see cref="CustomizePublisherServiceApiClient"/>
-    /// for precedence details.
+    /// Configures the <see cref="SubscriberServiceApiClientBuilder"/> used for subscription administration.
+    /// The callback runs after <see cref="Endpoint"/> and <see cref="EmulatorDetection"/> are applied.
     /// </summary>
     public Action<SubscriberServiceApiClientBuilder>? CustomizeSubscriberServiceApiClient { get; set; }
 
     /// <summary>
-    /// An optional callback to further configure the <see cref="PublisherClientBuilder"/> used
-    /// to build the high-throughput streaming publisher clients (one per destination topic).
-    /// Invoked after the transport's own settings are applied; <see cref="PublisherClientBuilder.TopicName"/>
-    /// is always set by the transport after this callback and cannot be overridden here.
-    /// The publish batching properties (<see cref="MaxOutstandingMessages"/>, <see cref="MaxOutstandingBytes"/>,
-    /// <see cref="PublishDelay"/>) are also applied after this callback.
+    /// Configures the <see cref="PublisherClientBuilder"/> used for each destination topic.
+    /// The transport applies the topic name and batching settings after this callback.
     /// </summary>
     public Action<PublisherClientBuilder>? CustomizePublisherClient { get; set; }
 
     /// <summary>
-    /// An optional callback to further configure the <see cref="SubscriberClientBuilder"/> used
-    /// to build the streaming subscriber clients (one per active subscription).
-    /// Invoked after the transport's own settings are applied; <see cref="SubscriberClientBuilder.SubscriptionName"/>
-    /// is always set by the transport after this callback and cannot be overridden here.
+    /// Configures the <see cref="SubscriberClientBuilder"/> used for each active subscription.
+    /// The transport applies the subscription name after this callback.
     /// </summary>
     public Action<SubscriberClientBuilder>? CustomizeSubscriberClient { get; set; }
 

@@ -15,16 +15,7 @@ using NServiceBus;
 using NUnit.Framework;
 
 /// <summary>
-/// Acceptance tests that start a real NServiceBus endpoint against the Pub/Sub emulator
-/// and verify each DI configuration pattern from the GCP generic-host documentation:
-///
-///   1. <c>IConfiguration.Bind</c> — standard appsettings.json-driven setup.
-///   2. <c>AddGrpcNetClientAdapter()</c> — routes gRPC channel logs through the host's <c>ILoggerFactory</c>.
-///   3. <c>AddGrpcNetClientAdapter(sp, opts => ...)</c> — same, with custom channel options.
-///   4. Logging integration — confirms gRPC entries actually appear in the host's logging pipeline.
-///
-/// Requires the Pub/Sub emulator. Tests are skipped automatically when
-/// <c>PUBSUB_EMULATOR_HOST</c> is not set.
+/// Verifies hosted configuration and logging against the Pub/Sub emulator.
 /// </summary>
 [TestFixture]
 public class DiConfigurationTests
@@ -35,7 +26,7 @@ public class DiConfigurationTests
     [SetUp]
     public void RequireEmulator() =>
         Assume.That(EmulatorHost, Is.Not.Null.And.Not.Empty,
-            "PUBSUB_EMULATOR_HOST is not set — skipping emulator-dependent acceptance tests.");
+            "PUBSUB_EMULATOR_HOST is not set. Skipping emulator-dependent acceptance tests.");
 
     [Test]
     public async Task IConfiguration_Bind_Should_send_and_receive()
@@ -65,9 +56,6 @@ public class DiConfigurationTests
 
         var appBuilder = Host.CreateApplicationBuilder();
 
-        // The transport wires ServiceProvider automatically when no adapter is registered, so
-        // AddGrpcNetClientAdapter() is not required for logging. Register it explicitly only
-        // when custom GrpcChannelOptions are needed (e.g. interceptors, message size limits).
         appBuilder.Services.AddGrpcNetClientAdapter();
 
         appBuilder.Services.AddSingleton(received);
@@ -85,7 +73,6 @@ public class DiConfigurationTests
 
         var appBuilder = Host.CreateApplicationBuilder();
 
-        // Variant with explicit channel options — e.g. message size limits or interceptors.
         appBuilder.Services.AddGrpcNetClientAdapter((_, opts) =>
             opts.MaxReceiveMessageSize = 16 * 1024 * 1024);
 
@@ -105,13 +92,10 @@ public class DiConfigurationTests
 
         var appBuilder = Host.CreateApplicationBuilder();
 
-        // gRPC logs at Debug/Trace by default; lower the minimum so entries are not suppressed.
+        // gRPC emits channel diagnostics below the default log level.
         appBuilder.Logging.AddProvider(logCapture);
         appBuilder.Logging.AddFilter("Grpc", LogLevel.Debug);
 
-        // When the user registers an adapter, the factory defers to it. When none is registered
-        // the factory wires ServiceProvider into the default adapter automatically, so Grpc.*
-        // logs always flow through the host's ILoggerFactory.
         appBuilder.Services.AddGrpcNetClientAdapter();
 
         appBuilder.Services.AddSingleton(received);
@@ -187,8 +171,6 @@ public class DiConfigurationTests
         appBuilder.Logging.AddProvider(logCapture);
         appBuilder.Logging.AddFilter("Grpc", LogLevel.Debug);
 
-        // No AddGrpcNetClientAdapter() call — the transport should auto-wire ServiceProvider
-        // into the default GrpcNetClientAdapter so logging works without explicit registration.
         appBuilder.Services.AddSingleton(received);
         var transport = new GooglePubSubTransport { ProjectId = ProjectId };
         appBuilder.Services.AddNServiceBusEndpoint(BuildEndpointConfig("AcceptanceTests.GrpcLoggingAutoWire", transport));

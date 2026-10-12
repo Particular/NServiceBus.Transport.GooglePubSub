@@ -15,10 +15,8 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
-This repository has no design pages yet. Link each design page here when it is added.
-
-- [Credential resolution: DI only, no transport property](decisions/2026-10-10-credential-resolution.md) — why `GooglePubSubTransport` has no `Credential` property and how credentials reach GCP clients.
-- [Client construction: transport-owned builders, not DI-registered singletons](decisions/2026-10-11-client-construction.md) — why the transport does not resolve pre-built clients via `AddPublisherServiceApiClient` and related extension methods.
+- [Resolve credentials through dependency injection](decisions/2026-10-10-credential-resolution.md) — why the transport has no credential property
+- [Let the transport construct Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction and project selection
 
 ## Decisions and rationale
 
@@ -32,4 +30,4 @@ Keep this index current when a canonical source is added, replaced, or retired; 
 
 | Pull request | Decision area |
 |---|---|
-| _to be filled in after PR creation_ | `PubSubClientFactory` as the single place for all GCP client creation; credential resolution via DI only (see ADR); `IConfiguration.Bind` replaces `FromOptions`; flat batching properties (`MaxOutstandingMessages`, `MaxOutstandingBytes`, `PublishDelay`); `ProjectId` auto-detection at startup; publisher `ShutdownAsync` lifecycle fix. |
+| [#15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15) | Configuration binding, publish batching settings, project ID discovery, and publisher shutdown |
