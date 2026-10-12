@@ -160,7 +160,7 @@ public class GooglePubSubTransport : TransportDefinition
         return platform.ProjectId
                ?? throw new Exception(
                    "The Google Cloud project ID could not be determined. " +
-                   "Set the projectId constructor argument, the GOOGLE_CLOUD_PROJECT environment variable, " +
+                   "Set GooglePubSubTransport.ProjectId, the GOOGLE_CLOUD_PROJECT environment variable, " +
                    "or run on GCE, GKE, Cloud Run, or App Engine.");
     }
 }
