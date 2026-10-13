@@ -357,22 +357,41 @@ public class PubSubClientFactoryTests
     }
 
     [Test]
-    public async Task Shutdown_ReleasesCachedAdminClients()
+    public async Task GetAdminClientAfterShutdown_ThrowsObjectDisposedException()
     {
-        var builds = 0;
+        var factory = new PubSubClientFactory(Transport(), serviceProvider: null);
+        await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
+        await factory.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+
+        Assert.Throws<ObjectDisposedException>(() => factory.GetPublisherAdminAsync(CancellationToken.None));
+        Assert.Throws<ObjectDisposedException>(() => factory.GetSubscriberAdminAsync(CancellationToken.None));
+    }
+
+    [Test]
+    public async Task Shutdown_WaitsForInFlightAdminBuildAndReleasesItsChannel()
+    {
+        using var buildStarted = new SemaphoreSlim(0);
+        using var releaseBuild = new SemaphoreSlim(0);
         var transport = Transport();
         transport.CustomizePublisherServiceApiClient = builder =>
         {
-            Interlocked.Increment(ref builds);
+            buildStarted.Release();
+            releaseBuild.Wait();
             UseInsecureCredentials(builder);
         };
         var factory = new PubSubClientFactory(transport, serviceProvider: null);
-        await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
-        await factory.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
-        await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
+        var build = factory.GetPublisherAdminAsync(CancellationToken.None);
+        await buildStarted.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        var shutdown = factory.ShutdownAsync(CancellationToken.None);
 
-        Assert.That(builds, Is.EqualTo(2));
+        Assert.That(shutdown.IsCompleted, Is.False);
+        releaseBuild.Release();
+        var admin = await build.ConfigureAwait(false);
+        await shutdown.ConfigureAwait(false);
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            admin.GetTopicAsync(TopicName.FromProjectTopic("project", "topic"))).ConfigureAwait(false);
     }
 
     // gRPC logs a GrpcChannel diagnostic when the address has a path, so channel construction alone produces a log entry.

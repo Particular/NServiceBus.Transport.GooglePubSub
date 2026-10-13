@@ -19,6 +19,7 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     readonly List<ChannelBase> ownedAdminChannels = [];
     Task<PublisherServiceApiClient>? publisherAdmin;
     Task<SubscriberServiceApiClient>? subscriberAdmin;
+    Task? shutdown;
 
     public Task<PublisherServiceApiClient> GetPublisherAdminAsync(CancellationToken cancellationToken = default) =>
         GetOrBuildAdmin(ref publisherAdmin, BuildPublisherAdminAsync, cancellationToken);
@@ -27,20 +28,42 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
         GetOrBuildAdmin(ref subscriberAdmin, BuildSubscriberAdminAsync, cancellationToken);
 
     /// <summary>Shuts down the gRPC channels owned by the cached administration clients.</summary>
-    public async Task ShutdownAsync(CancellationToken cancellationToken = default)
+    public Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
+        Task current;
+        lock (adminClientsLock)
+        {
+            if (shutdown is null)
+            {
+                Task[] builds = [.. new Task?[] { publisherAdmin, subscriberAdmin }.OfType<Task>()];
+                shutdown = ShutdownCoreAsync(builds, CancellationToken.None);
+            }
+
+            current = shutdown;
+        }
+
+        return current.WaitAsync(cancellationToken);
+    }
+
+    async Task ShutdownCoreAsync(Task[] builds, CancellationToken cancellationToken)
+    {
+        var buildCompletions = builds.Select(build => build.ContinueWith(
+            static completed => _ = completed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default));
+        await Task.WhenAll(buildCompletions).WaitAsync(cancellationToken).ConfigureAwait(false);
+
         ChannelBase[] channels;
         lock (adminClientsLock)
         {
             channels = [.. ownedAdminChannels];
             ownedAdminChannels.Clear();
-            publisherAdmin = null;
-            subscriberAdmin = null;
         }
 
         // GrpcChannel does not override ChannelBase.ShutdownAsync, so it is released by Dispose.
         // Grpc.Core channels are released by ShutdownAsync.
-        var shutdowns = new List<Task>();
+        var channelShutdowns = new List<Task>();
         foreach (var channel in channels)
         {
             if (channel is IDisposable disposable)
@@ -49,11 +72,11 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
             }
             else
             {
-                shutdowns.Add(channel.ShutdownAsync());
+                channelShutdowns.Add(channel.ShutdownAsync());
             }
         }
 
-        await Task.WhenAll(shutdowns).WaitAsync(cancellationToken).ConfigureAwait(false);
+        await Task.WhenAll(channelShutdowns).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // Builds run outside the lock and ignore caller cancellation, so user callbacks never run under the lock
@@ -64,6 +87,8 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
         Task<TClient> current;
         lock (adminClientsLock)
         {
+            ObjectDisposedException.ThrowIf(shutdown is not null, this);
+
             if (cached is null || cached.IsFaulted || cached.IsCanceled)
             {
                 cached = Task.Run(() => build(CancellationToken.None), CancellationToken.None);
