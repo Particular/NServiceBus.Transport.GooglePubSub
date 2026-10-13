@@ -13,6 +13,8 @@ using NServiceBus.Transport;
 /// </summary>
 public class GooglePubSubTransport : TransportDefinition
 {
+    readonly GooglePubSubTransportOptions capturedOptions;
+
     /// <summary>
     /// Creates a new instance of the Google Pub/Sub transport.
     /// </summary>
@@ -23,10 +25,20 @@ public class GooglePubSubTransport : TransportDefinition
             defaultTransactionMode: TransportTransactionMode.ReceiveOnly,
             supportsDelayedDelivery: false,
             supportsPublishSubscribe: true,
-            supportsTTBR: false) =>
-        Settings = new GooglePubSubTransportSettings(options ?? new GooglePubSubTransportOptions());
-
-    internal GooglePubSubTransportSettings Settings { get; }
+            supportsTTBR: false)
+    {
+        options ??= new GooglePubSubTransportOptions();
+        capturedOptions = new GooglePubSubTransportOptions
+        {
+            ProjectId = options.ProjectId,
+            MaxOutstandingMessages = options.MaxOutstandingMessages,
+            MaxOutstandingBytes = options.MaxOutstandingBytes,
+            PublishDelay = options.PublishDelay,
+            ThrowOnMissingTopicWhenPublishing = options.ThrowOnMissingTopicWhenPublishing,
+            ServiceEndpoint = options.ServiceEndpoint,
+            EmulatorDetection = options.EmulatorDetection
+        };
+    }
 
     /// <summary>
     /// Maps event types to Pub/Sub topics for publish/subscribe. Configure before the endpoint
@@ -41,8 +53,8 @@ public class GooglePubSubTransport : TransportDefinition
         ArgumentNullException.ThrowIfNull(receivers);
         ArgumentNullException.ThrowIfNull(sendingAddresses);
 
-        var projectId = await ResolveProjectIdAsync(Settings.ProjectId, cancellationToken).ConfigureAwait(false);
-        var infrastructure = new GooglePubSubTransportInfrastructure(Settings, Topology, projectId, hostSettings, receivers, sendingAddresses);
+        var settings = await CreateSettings(cancellationToken).ConfigureAwait(false);
+        var infrastructure = new GooglePubSubTransportInfrastructure(settings, Topology, hostSettings, receivers, sendingAddresses);
         await infrastructure.InstallAsync(cancellationToken).ConfigureAwait(false);
         return infrastructure;
     }
@@ -53,6 +65,9 @@ public class GooglePubSubTransport : TransportDefinition
         TransportTransactionMode.None,
         TransportTransactionMode.ReceiveOnly
     ];
+
+    internal async Task<GooglePubSubTransportSettings> CreateSettings(CancellationToken cancellationToken = default) =>
+        new(capturedOptions, await ResolveProjectIdAsync(capturedOptions.ProjectId, cancellationToken).ConfigureAwait(false));
 
     static async Task<string> ResolveProjectIdAsync(string? configured, CancellationToken cancellationToken)
     {

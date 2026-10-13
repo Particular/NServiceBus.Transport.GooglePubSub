@@ -11,16 +11,16 @@ using NServiceBus.Transport;
 sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 {
     readonly HostSettings hostSettings;
-    readonly string projectId;
+    readonly GooglePubSubTransportSettings settings;
     readonly string[] receiveAddresses;
     readonly string[] errorQueueAddresses;
     readonly string[] sendingAddresses;
     readonly GooglePubSubMessageDispatcher dispatcher;
     readonly PubSubClientFactory factory;
 
-    public GooglePubSubTransportInfrastructure(GooglePubSubTransportSettings settings, PubSubEventTopology topology, string projectId, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
+    public GooglePubSubTransportInfrastructure(GooglePubSubTransportSettings settings, PubSubEventTopology topology, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
     {
-        this.projectId = projectId;
+        this.settings = settings;
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
@@ -28,7 +28,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             settings,
             hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
 
-        dispatcher = new GooglePubSubMessageDispatcher(projectId, topology, factory, settings.ThrowOnMissingTopicWhenPublishing);
+        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory);
         Dispatcher = dispatcher;
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
@@ -38,7 +38,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             receiverMap[receiveSetting.Id] = new GooglePubSubMessageReceiver(
                 receiveSetting.Id,
                 receiveAddress,
-                projectId,
+                settings,
                 hostSettings.CriticalErrorAction,
                 receiveSetting.UsePublishSubscribe,
                 topology,
@@ -69,15 +69,15 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // This endpoint's own input queue(s): topic + subscription (topic id == subscription id for queues).
         foreach (var address in receiveAddresses)
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, projectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, projectId, address, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
         }
 
         // The error queue(s): topic + subscription, so failed messages aren't silently dropped.
         foreach (var address in errorQueueAddresses)
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, projectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, projectId, address, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
         }
 
         // Destinations this endpoint sends to but doesn't own: only the topic.
@@ -85,7 +85,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // This is to avoid a send erroring, but the message will still get lost if there is no subscription on the other end.
         foreach (var address in sendingAddresses.Except(receiveAddresses, StringComparer.Ordinal))
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, projectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
         }
     }
 

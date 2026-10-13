@@ -38,11 +38,13 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 
 ## Configuration lifecycle
 
-The options object stays mutable. The transport copies all seven values into immutable internal settings during construction. Later mutations or configuration binding cannot change that transport.
+The options object stays mutable. The transport copies all seven values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
 
 Omitting the constructor argument, or passing `null`, uses the options defaults. Each transport captures its own settings, even when transports share an options object.
 
 Initialization resolves an empty project ID from `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, or Google Cloud runtime metadata, in that order. It fails when no project ID is available.
+
+The transport then creates immutable internal settings from the snapshot and the resolved project ID. All runtime components use these settings for the resource project.
 
 Administration clients, subscribers, and lazily created publishers use the captured settings. Configuration reload does not reconfigure a running transport; construct a new transport and restart the endpoint to apply changes.
 

@@ -11,7 +11,7 @@ using Grpc.Core;
 using NServiceBus.Logging;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology topology, PubSubClientFactory factory, bool throwOnMissingTopicWhenPublishing) : IMessageDispatcher
+sealed class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory) : IMessageDispatcher
 {
     static readonly ILog Log = LogManager.GetLogger<GooglePubSubMessageDispatcher>();
 
@@ -75,7 +75,7 @@ sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
             // An event topic may remain unprovisioned until the event has subscribers.
-            if (throwOnMissingTopicWhenPublishing)
+            if (settings.ThrowOnMissingTopicWhenPublishing)
             {
                 throw;
             }
@@ -115,7 +115,7 @@ sealed class GooglePubSubMessageDispatcher(string projectId, PubSubEventTopology
     Task<PublisherClient> BuildPublisher(string destination, CancellationToken cancellationToken)
     {
         PubSubResourceName.Validate(destination);
-        var topicName = TopicName.FromProjectTopic(projectId, destination);
+        var topicName = TopicName.FromProjectTopic(settings.ProjectId, destination);
         return factory.CreatePublisherClientAsync(topicName, cancellationToken);
     }
 }

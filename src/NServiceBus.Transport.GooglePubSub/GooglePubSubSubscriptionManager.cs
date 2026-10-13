@@ -14,7 +14,7 @@ using NServiceBus.Unicast.Messages;
 /// Creates topics/subscriptions for event types this receiver's endpoint subscribes to, and tells
 /// the receiver which subscriptions to pump messages from.
 /// </summary>
-sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory) : ISubscriptionManager
+sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings settings, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory) : ISubscriptionManager
 {
     public Task SubscribeAll(MessageMetadata[] eventTypes, ContextBag context, CancellationToken cancellationToken = default) =>
         Task.WhenAll(eventTypes.Select(eventType => Subscribe(eventType.MessageType, cancellationToken)));
@@ -47,8 +47,8 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
     {
         var subscriptionId = BuildSubscriptionId(topicId);
 
-        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, projectId, topicId, cancellationToken).ConfigureAwait(false);
-        await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, projectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
+        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
+        await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
 
         await receiver.AddSubscriptionPump(subscriptionId, cancellationToken).ConfigureAwait(false);
     }
@@ -66,7 +66,7 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
 
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, projectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
     }
 
     // Keyed by topic, not event type: a base/interface type can map to several topics, and each

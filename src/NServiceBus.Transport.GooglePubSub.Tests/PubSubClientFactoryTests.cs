@@ -304,6 +304,7 @@ public class PubSubClientFactoryTests
     {
         var options = new GooglePubSubTransportOptions
         {
+            ProjectId = "project",
             EmulatorDetection = EmulatorDetection.ProductionOnly,
             MaxOutstandingMessages = 1,
             MaxOutstandingBytes = 1024,
@@ -313,7 +314,7 @@ public class PubSubClientFactoryTests
         var services = new ServiceCollection();
         services.AddSingleton<CallInvoker>(new UnusedCallInvoker());
         using var provider = services.BuildServiceProvider();
-        var factory = new PubSubClientFactory(transport.Settings, provider);
+        var factory = new PubSubClientFactory(await transport.CreateSettings().ConfigureAwait(false), provider);
 
         var firstTopic = TopicName.FromProjectTopic("project", "first-topic");
         var first = await factory.CreatePublisherClientAsync(firstTopic).ConfigureAwait(false);
@@ -350,11 +351,11 @@ public class PubSubClientFactoryTests
     const string LoggingEndpoint = "http://example.invalid/withpath";
 
     static GooglePubSubTransportSettings Transport(string? serviceEndpoint = "localhost:1") =>
-        new GooglePubSubTransport(new GooglePubSubTransportOptions
+        new(new GooglePubSubTransportOptions
         {
             EmulatorDetection = EmulatorDetection.ProductionOnly,
             ServiceEndpoint = serviceEndpoint
-        }).Settings;
+        }, "project");
 
     static IServiceProvider ServicesWithInsecureCredentials()
     {

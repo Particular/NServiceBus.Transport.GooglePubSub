@@ -3,9 +3,9 @@ namespace Transport.GooglePubSub;
 using System;
 using Google.Api.Gax;
 
-sealed class GooglePubSubTransportSettings(GooglePubSubTransportOptions options)
+sealed class GooglePubSubTransportSettings(GooglePubSubTransportOptions options, string projectId)
 {
-    public string? ProjectId { get; } = options.ProjectId;
+    public string ProjectId { get; } = projectId;
     public long? MaxOutstandingMessages { get; } = options.MaxOutstandingMessages;
     public long? MaxOutstandingBytes { get; } = options.MaxOutstandingBytes;
     public TimeSpan? PublishDelay { get; } = options.PublishDelay;
