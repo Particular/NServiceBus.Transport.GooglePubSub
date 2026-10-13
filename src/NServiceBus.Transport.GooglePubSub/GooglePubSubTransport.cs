@@ -77,7 +77,7 @@ public class GooglePubSubTransport : TransportDefinition
     /// <see cref="EmulatorDetection"/> takes precedence when the <c>PUBSUB_EMULATOR_HOST</c>
     /// environment variable is set, regardless of this property.
     /// </remarks>
-    public string? Endpoint { get; set; }
+    public string? ServiceEndpoint { get; set; }
 
     /// <summary>
     /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default

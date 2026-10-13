@@ -100,7 +100,7 @@ public class PubSubClientFactoryTests
         var callInvoker = new UnusedCallInvoker();
         var services = new ServiceCollection();
         services.AddSingleton<CallInvoker>(callInvoker);
-        var factory = new PubSubClientFactory(Transport(endpoint: null), services.BuildServiceProvider());
+        var factory = new PubSubClientFactory(Transport(serviceEndpoint: null), services.BuildServiceProvider());
 
         var client = await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -302,10 +302,10 @@ public class PubSubClientFactoryTests
     // gRPC logs a GrpcChannel diagnostic when the address has a path, so channel construction alone produces a log entry.
     const string LoggingEndpoint = "http://example.invalid/withpath";
 
-    static GooglePubSubTransport Transport(string? endpoint = "localhost:1") => new()
+    static GooglePubSubTransport Transport(string? serviceEndpoint = "localhost:1") => new()
     {
         EmulatorDetection = EmulatorDetection.ProductionOnly,
-        Endpoint = endpoint
+        ServiceEndpoint = serviceEndpoint
     };
 
     static IServiceProvider ServicesWithInsecureCredentials()

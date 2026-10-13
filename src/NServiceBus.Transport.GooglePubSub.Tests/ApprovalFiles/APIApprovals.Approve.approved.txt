@@ -5,11 +5,11 @@ namespace Transport.GooglePubSub
     {
         public GooglePubSubTransport() { }
         public Google.Api.Gax.EmulatorDetection EmulatorDetection { get; set; }
-        public string? Endpoint { get; set; }
         public long? MaxOutstandingBytes { get; set; }
         public long? MaxOutstandingMessages { get; set; }
         public string? ProjectId { get; set; }
         public System.TimeSpan? PublishDelay { get; set; }
+        public string? ServiceEndpoint { get; set; }
         public bool ThrowOnMissingTopicWhenPublishing { get; set; }
         public Transport.GooglePubSub.PubSubEventTopology Topology { get; }
         public override System.Collections.Generic.IReadOnlyCollection<NServiceBus.TransportTransactionMode> GetSupportedTransactionModes() { }

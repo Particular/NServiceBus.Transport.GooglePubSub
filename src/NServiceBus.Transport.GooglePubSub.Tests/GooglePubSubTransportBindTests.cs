@@ -17,7 +17,7 @@ public class GooglePubSubTransportBindTests
         {
             ["ProjectId"] = "my-project",
             ["ThrowOnMissingTopicWhenPublishing"] = "true",
-            ["Endpoint"] = "pubsub.europe-west1.rep.googleapis.com",
+            ["ServiceEndpoint"] = "pubsub.europe-west1.rep.googleapis.com",
             ["EmulatorDetection"] = "ProductionOnly",
             ["MaxOutstandingMessages"] = "50",
             ["MaxOutstandingBytes"] = "524288",
@@ -31,7 +31,7 @@ public class GooglePubSubTransportBindTests
         {
             Assert.That(transport.ProjectId, Is.EqualTo("my-project"));
             Assert.That(transport.ThrowOnMissingTopicWhenPublishing, Is.True);
-            Assert.That(transport.Endpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
+            Assert.That(transport.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(transport.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
             Assert.That(transport.MaxOutstandingMessages, Is.EqualTo(50));
             Assert.That(transport.MaxOutstandingBytes, Is.EqualTo(524_288));

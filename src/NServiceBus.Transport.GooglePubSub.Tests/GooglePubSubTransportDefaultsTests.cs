@@ -21,8 +21,8 @@ public class GooglePubSubTransportDefaultsTests
         Assert.That(transport.EmulatorDetection, Is.EqualTo(EmulatorDetection.EmulatorOrProduction));
 
     [Test]
-    public void Endpoint_DefaultsToNull() =>
-        Assert.That(transport.Endpoint, Is.Null);
+    public void ServiceEndpoint_DefaultsToNull() =>
+        Assert.That(transport.ServiceEndpoint, Is.Null);
 
     [Test]
     public void ThrowOnMissingTopicWhenPublishing_DefaultsToFalse() =>

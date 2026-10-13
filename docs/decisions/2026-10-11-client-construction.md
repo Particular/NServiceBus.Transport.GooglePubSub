@@ -60,7 +60,7 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 
 ## Consequences
 
-- Admin and high-level clients share the endpoint, emulator policy, project ID, and credential resolution path.
+- Admin and high-level clients share the service endpoint (`GooglePubSubTransport.ServiceEndpoint`), emulator policy, project ID, and credential resolution path.
 - Credentials stay outside configuration binding and the transport object.
 - GAX controls credential precedence and token refresh.
 - Google runtime project discovery remains a fallback for deployments hosted on Google Cloud.
@@ -74,7 +74,7 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 
 ### Expose complete client builders through callbacks
 
-Builder callbacks would expose settings that conflict with transport-owned resource names, endpoint selection, batching, and concurrency. They would also make unsupported features such as message ordering appear configurable. Focused transport properties can be added when a supported use case requires them.
+Builder callbacks would expose settings that conflict with transport-owned resource names, service endpoint selection, batching, and concurrency. They would also make unsupported features such as message ordering appear configurable. Focused transport properties can be added when a supported use case requires them.
 
 ### Expose a credential property
 
@@ -88,7 +88,7 @@ A `Credential` property would duplicate GAX credential resolution in hosted appl
 
 The transport could resolve `PublisherServiceApiClient` and `SubscriberServiceApiClient` from DI. It would still need to construct high-level clients and support a path without DI.
 
-Independent registrations could also use a different endpoint or emulator policy. The administration and data clients would then operate against different Pub/Sub services.
+Independent registrations could also use a different service endpoint or emulator policy. The administration and data clients would then operate against different Pub/Sub services.
 
 ### Require DI
 

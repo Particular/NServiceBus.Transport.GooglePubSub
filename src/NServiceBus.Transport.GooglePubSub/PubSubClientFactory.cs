@@ -192,9 +192,9 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
 
     void ApplyCommonTransportSettings<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
     {
-        if (transport.Endpoint is not null)
+        if (transport.ServiceEndpoint is not null)
         {
-            builder.Endpoint = transport.Endpoint;
+            builder.Endpoint = transport.ServiceEndpoint;
         }
     }
 
