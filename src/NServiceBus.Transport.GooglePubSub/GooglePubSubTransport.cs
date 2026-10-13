@@ -83,7 +83,7 @@ public class GooglePubSubTransport : TransportDefinition
             return fromEnv;
         }
 
-        var platform = await Platform.InstanceAsync().ConfigureAwait(false);
+        var platform = await Platform.InstanceAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
         return platform.ProjectId
                ?? throw new Exception(
                    "The Google Cloud project ID could not be determined. " +
