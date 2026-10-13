@@ -8,8 +8,25 @@ using Microsoft.Extensions.Configuration;
 using NUnit.Framework;
 
 [TestFixture]
-public class GooglePubSubTransportBindTests
+public class GooglePubSubTransportTests
 {
+    [Test]
+    public void Defaults_AreSetToExpectedValues()
+    {
+        var transport = new GooglePubSubTransport();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(transport.ProjectId, Is.Null);
+            Assert.That(transport.EmulatorDetection, Is.EqualTo(EmulatorDetection.EmulatorOrProduction));
+            Assert.That(transport.ServiceEndpoint, Is.Null);
+            Assert.That(transport.ThrowOnMissingTopicWhenPublishing, Is.False);
+            Assert.That(transport.MaxOutstandingMessages, Is.Null);
+            Assert.That(transport.MaxOutstandingBytes, Is.Null);
+            Assert.That(transport.PublishDelay, Is.Null);
+        });
+    }
+
     [Test]
     public void Bind_SetsAllScalarProperties()
     {
