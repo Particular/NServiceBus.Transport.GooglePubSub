@@ -34,7 +34,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `PublishDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
 | `ThrowOnMissingTopicWhenPublishing` | `false` | Throws for missing event topics instead of logging a warning and skipping the publish. |
 
-`Topology` remains a code-based configuration API on the transport. Credentials and Google client customization remain in DI, as described in the [client-construction decision](decisions/2026-10-11-client-construction.md).
+`Topology` remains a code-based configuration API on the transport. The [client-construction decision](decisions/2026-10-11-client-construction.md) explains why the transport owns clients and resolves credentials through dependency injection (DI).
 
 ## Configuration lifecycle
 
@@ -51,3 +51,30 @@ Applications using Microsoft's options services can pass `IOptions<GooglePubSubT
 The capture boundary applies only to `GooglePubSubTransportOptions`. Configure topology mappings and inherited NServiceBus transport settings before endpoint startup.
 
 See Microsoft's [options pattern guidance](https://learn.microsoft.com/en-us/dotnet/core/extensions/options) and [guidance for library authors](https://learn.microsoft.com/en-us/dotnet/core/extensions/options-library-authors) for binding and DI registration.
+
+## Credentials and client customization
+
+The transport constructs its own Google Cloud clients. It does not use pre-built clients registered in DI.
+
+GAX resolves `ChannelCredentials`, `ICredential`, or `GoogleCredential` from the host's service provider. If no credential is registered, it uses [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials).
+
+For example, an application can register a `GoogleCredential`:
+
+```csharp
+using Google.Apis.Auth.OAuth2;
+using Microsoft.Extensions.DependencyInjection;
+
+services.AddSingleton(GoogleCredential.FromJson(json));
+```
+
+The application supplies `services` and the credential JSON in `json`.
+
+Register `AddGrpcNetClientAdapter` when you need custom `GrpcChannelOptions`, or register another gRPC transport adapter. Otherwise, the factory configures the default adapter to use the host's service provider for channel logging. A registered `RestGrpcAdapter` does not take precedence because Pub/Sub clients use gRPC and GAX skips that adapter.
+
+GAX also applies a registered `Google.Api.Gax.Grpc.GrpcChannelOptions` and a registered `CallInvoker`. A `CallInvoker` replaces channel creation, so GAX rejects it when an endpoint or credentials are also set.
+
+## gRPC logging
+
+At the host's default `Information` log level, `Grpc.Net.Client` logs non-OK statuses, including statuses the transport handles. Examples include `AlreadyExists` during installation and `NotFound` for unprovisioned event topics.
+
+Set the `Grpc.Net.Client` category to `Warning` to suppress these informational entries. Connection and call diagnostics use `Debug` and `Trace`.
