@@ -10,22 +10,21 @@ using NServiceBus.Transport;
 
 sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 {
-    readonly GooglePubSubTransport transport;
     readonly HostSettings hostSettings;
     readonly string projectId;
     readonly string[] receiveAddresses;
     readonly string[] errorQueueAddresses;
     readonly string[] sendingAddresses;
     readonly GooglePubSubMessageDispatcher dispatcher;
+    readonly PubSubClientFactory factory;
 
     public GooglePubSubTransportInfrastructure(GooglePubSubTransport transport, string projectId, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
     {
-        this.transport = transport;
         this.projectId = projectId;
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
-        var factory = new PubSubClientFactory(
+        factory = new PubSubClientFactory(
             transport,
             hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
 
@@ -64,12 +63,8 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             return;
         }
 
-        var factory = new PubSubClientFactory(
-            transport,
-            hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
-
-        var publisherAdmin = await factory.CreatePublisherAdminAsync(cancellationToken).ConfigureAwait(false);
-        var subscriberAdmin = await factory.CreateSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
+        var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
         // This endpoint's own input queue(s): topic + subscription (topic id == subscription id for queues).
         foreach (var address in receiveAddresses)
@@ -101,6 +96,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             .Append(dispatcher.ShutdownAsync(cancellationToken));
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
+        await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

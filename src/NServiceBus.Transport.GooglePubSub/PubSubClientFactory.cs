@@ -8,13 +8,74 @@ using System.Threading.Tasks;
 using Google.Api.Gax;
 using Google.Api.Gax.Grpc;
 using Google.Cloud.PubSub.V1;
+using Grpc.Core;
 
 /// <summary>
 /// Builds transport-owned clients. See <c>docs/decisions/2026-10-11-client-construction.md</c>.
 /// </summary>
 sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvider? serviceProvider)
 {
-    public Task<PublisherServiceApiClient> CreatePublisherAdminAsync(CancellationToken cancellationToken = default)
+    readonly object adminClientsLock = new();
+    readonly List<ChannelBase> ownedAdminChannels = [];
+    Task<PublisherServiceApiClient>? publisherAdmin;
+    Task<SubscriberServiceApiClient>? subscriberAdmin;
+
+    public Task<PublisherServiceApiClient> GetPublisherAdminAsync(CancellationToken cancellationToken = default) =>
+        GetOrBuildAdmin(ref publisherAdmin, BuildPublisherAdminAsync, cancellationToken);
+
+    public Task<SubscriberServiceApiClient> GetSubscriberAdminAsync(CancellationToken cancellationToken = default) =>
+        GetOrBuildAdmin(ref subscriberAdmin, BuildSubscriberAdminAsync, cancellationToken);
+
+    /// <summary>Shuts down the gRPC channels owned by the cached administration clients.</summary>
+    public async Task ShutdownAsync(CancellationToken cancellationToken = default)
+    {
+        ChannelBase[] channels;
+        lock (adminClientsLock)
+        {
+            channels = [.. ownedAdminChannels];
+            ownedAdminChannels.Clear();
+            publisherAdmin = null;
+            subscriberAdmin = null;
+        }
+
+        // GrpcChannel does not override ChannelBase.ShutdownAsync, so it is released by Dispose.
+        // Grpc.Core channels are released by ShutdownAsync.
+        var shutdowns = new List<Task>();
+        foreach (var channel in channels)
+        {
+            if (channel is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+            else
+            {
+                shutdowns.Add(channel.ShutdownAsync());
+            }
+        }
+
+        await Task.WhenAll(shutdowns).WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Builds run outside the lock and ignore caller cancellation, so user callbacks never run under the lock
+    // and one canceled caller cannot cache a canceled task for every caller.
+    // A faulted build is replaced on the next call so a transient failure does not break later subscriptions.
+    Task<TClient> GetOrBuildAdmin<TClient>(ref Task<TClient>? cached, Func<CancellationToken, Task<TClient>> build, CancellationToken cancellationToken)
+    {
+        Task<TClient> current;
+        lock (adminClientsLock)
+        {
+            if (cached is null || cached.IsFaulted || cached.IsCanceled)
+            {
+                cached = Task.Run(() => build(CancellationToken.None), CancellationToken.None);
+            }
+
+            current = cached;
+        }
+
+        return current.WaitAsync(cancellationToken);
+    }
+
+    async Task<PublisherServiceApiClient> BuildPublisherAdminAsync(CancellationToken cancellationToken)
     {
         var builder = new PublisherServiceApiClientBuilder
         {
@@ -22,10 +83,12 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
         };
         ApplyCommonTransportSettings(builder);
         transport.CustomizePublisherServiceApiClient?.Invoke(builder);
-        return BuildAsync(builder, cancellationToken);
+        var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
+        TrackOwnedChannel(builder.LastCreatedChannel);
+        return client;
     }
 
-    public Task<SubscriberServiceApiClient> CreateSubscriberAdminAsync(CancellationToken cancellationToken = default)
+    async Task<SubscriberServiceApiClient> BuildSubscriberAdminAsync(CancellationToken cancellationToken)
     {
         var builder = new SubscriberServiceApiClientBuilder
         {
@@ -33,7 +96,24 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
         };
         ApplyCommonTransportSettings(builder);
         transport.CustomizeSubscriberServiceApiClient?.Invoke(builder);
-        return BuildAsync(builder, cancellationToken);
+        var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
+        TrackOwnedChannel(builder.LastCreatedChannel);
+        return client;
+    }
+
+    // GAX sets LastCreatedChannel only for channels it creates for this builder. Pooled channels are
+    // shared across the process and must not be shut down here.
+    void TrackOwnedChannel(ChannelBase? channel)
+    {
+        if (channel is null)
+        {
+            return;
+        }
+
+        lock (adminClientsLock)
+        {
+            ownedAdminChannels.Add(channel);
+        }
     }
 
     public Task<PublisherClient> CreatePublisherClientAsync(TopicName topicName, CancellationToken cancellationToken = default)

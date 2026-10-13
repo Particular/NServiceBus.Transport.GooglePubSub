@@ -37,8 +37,8 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
             return;
         }
 
-        var publisherAdmin = await factory.CreatePublisherAdminAsync(cancellationToken).ConfigureAwait(false);
-        var subscriberAdmin = await factory.CreateSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
+        var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
         await Task.WhenAll(topicIds.Select(topicId => Subscribe(topicId, publisherAdmin, subscriberAdmin, cancellationToken))).ConfigureAwait(false);
     }
@@ -64,7 +64,7 @@ sealed class GooglePubSubSubscriptionManager(string projectId, string receiveAdd
             return;
         }
 
-        var subscriberAdmin = await factory.CreateSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
         await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, projectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
     }

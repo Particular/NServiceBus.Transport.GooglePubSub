@@ -1,23 +1,22 @@
-namespace NServiceBus.Transport.GooglePubSub.Tests
+namespace NServiceBus.Transport.GooglePubSub.Tests;
+
+using System.Reflection;
+using NUnit.Framework;
+using Particular.Approvals;
+using PublicApiGenerator;
+
+[TestFixture]
+public class APIApprovals
 {
-    using System.Reflection;
-    using NUnit.Framework;
-    using Particular.Approvals;
-    using PublicApiGenerator;
-
-    [TestFixture]
-    public class APIApprovals
+    [Test]
+    public void Approve()
     {
-        [Test]
-        public void Approve()
+        var assembly = Assembly.Load("NServiceBus.Transport.GooglePubSub");
+        var publicApi = assembly.GeneratePublicApi(new ApiGeneratorOptions
         {
-            var assembly = Assembly.Load("NServiceBus.Transport.GooglePubSub");
-            var publicApi = assembly.GeneratePublicApi(new ApiGeneratorOptions
-            {
-                ExcludeAttributes = ["System.Runtime.Versioning.TargetFrameworkAttribute", "System.Reflection.AssemblyMetadataAttribute"]
-            });
+            ExcludeAttributes = ["System.Runtime.Versioning.TargetFrameworkAttribute", "System.Reflection.AssemblyMetadataAttribute"]
+        });
 
-            Approver.Verify(publicApi);
-        }
+        Approver.Verify(publicApi);
     }
 }
