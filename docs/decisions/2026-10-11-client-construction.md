@@ -46,7 +46,7 @@ services.AddSingleton(GoogleCredential.FromJson(json));
 
 The factory calls `ClientBuilderBase<T>.BuildAsync(IServiceProvider, CancellationToken)` when DI is available. GAX then resolves credentials, logging, and a registered `GrpcAdapter`. Without DI, the factory calls `BuildAsync(CancellationToken)` and GAX uses ADC.
 
-`GooglePubSubTransport.ProjectId` identifies the project that contains the Pub/Sub resources. The transport uses these sources in order when the property is empty:
+`GooglePubSubTransportOptions.ProjectId` identifies the project that contains the Pub/Sub resources. The transport uses these sources in order when the property is empty:
 
 1. `GOOGLE_CLOUD_PROJECT`
 2. `GCLOUD_PROJECT`
@@ -60,7 +60,8 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 
 ## Consequences
 
-- Admin and high-level clients share the service endpoint (`GooglePubSubTransport.ServiceEndpoint`), emulator policy, project ID, and credential resolution path.
+- Admin and high-level clients share the service endpoint (`GooglePubSubTransportOptions.ServiceEndpoint`), emulator policy, project ID, and credential resolution path.
+- The transport captures bindable settings at construction. See [transport configuration](../configuration.md) for the binding API and lifecycle.
 - Credentials stay outside configuration binding and the transport object.
 - GAX controls credential precedence and token refresh.
 - Google runtime project discovery remains a fallback for deployments hosted on Google Cloud.

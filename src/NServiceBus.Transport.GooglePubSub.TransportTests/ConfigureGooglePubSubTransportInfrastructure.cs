@@ -22,7 +22,7 @@ public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportI
             throw new InvalidOperationException("envvar GOOGLE_APPLICATION_CREDENTIALS not set");
         }
 
-        var transport = new GooglePubSubTransport { ProjectId = ProjectId };
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId });
 
         return transport;
     }

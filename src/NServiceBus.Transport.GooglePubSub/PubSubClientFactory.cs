@@ -13,7 +13,7 @@ using Grpc.Core;
 /// <summary>
 /// Builds transport-owned clients. See <c>docs/decisions/2026-10-11-client-construction.md</c>.
 /// </summary>
-sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvider? serviceProvider)
+sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServiceProvider? serviceProvider)
 {
     readonly object adminClientsLock = new();
     readonly List<ChannelBase> ownedAdminChannels = [];
@@ -126,7 +126,7 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     {
         var builder = new PublisherServiceApiClientBuilder
         {
-            EmulatorDetection = transport.EmulatorDetection
+            EmulatorDetection = settings.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
         var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
@@ -138,7 +138,7 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     {
         var builder = new SubscriberServiceApiClientBuilder
         {
-            EmulatorDetection = transport.EmulatorDetection
+            EmulatorDetection = settings.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
         var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
@@ -165,16 +165,16 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     {
         var builder = new PublisherClientBuilder
         {
-            EmulatorDetection = transport.EmulatorDetection
+            EmulatorDetection = settings.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
         builder.TopicName = topicName;
         var batchingSettings = BuildBatchingSettings();
         if (batchingSettings is not null)
         {
-            var settings = builder.Settings ?? new PublisherClient.Settings();
-            settings.BatchingSettings = batchingSettings;
-            builder.Settings = settings;
+            var publisherSettings = builder.Settings ?? new PublisherClient.Settings();
+            publisherSettings.BatchingSettings = batchingSettings;
+            builder.Settings = publisherSettings;
         }
         return BuildAsync(builder, cancellationToken);
     }
@@ -183,7 +183,7 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
     {
         var builder = new SubscriberClientBuilder
         {
-            EmulatorDetection = transport.EmulatorDetection
+            EmulatorDetection = settings.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
         builder.SubscriptionName = subscriptionName;
@@ -192,9 +192,9 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
 
     void ApplyCommonTransportSettings<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
     {
-        if (transport.ServiceEndpoint is not null)
+        if (settings.ServiceEndpoint is not null)
         {
-            builder.Endpoint = transport.ServiceEndpoint;
+            builder.Endpoint = settings.ServiceEndpoint;
         }
     }
 
@@ -227,7 +227,7 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
         && adapters.Any(adapter => adapter is GrpcNetClientAdapter or GrpcCoreAdapter);
 
     BatchingSettings? BuildBatchingSettings() =>
-        transport.MaxOutstandingMessages.HasValue || transport.MaxOutstandingBytes.HasValue || transport.PublishDelay.HasValue
-            ? new BatchingSettings(transport.MaxOutstandingMessages, transport.MaxOutstandingBytes, transport.PublishDelay)
+        settings.MaxOutstandingMessages.HasValue || settings.MaxOutstandingBytes.HasValue || settings.PublishDelay.HasValue
+            ? new BatchingSettings(settings.MaxOutstandingMessages, settings.MaxOutstandingBytes, settings.PublishDelay)
             : null;
 }

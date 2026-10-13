@@ -299,14 +299,62 @@ public class PubSubClientFactoryTests
             admin.GetTopicAsync(TopicName.FromProjectTopic("project", "topic"))).ConfigureAwait(false);
     }
 
+    [Test]
+    public async Task PublisherClient_CreatedAfterOptionsMutation_UsesCapturedSettings()
+    {
+        var options = new GooglePubSubTransportOptions
+        {
+            EmulatorDetection = EmulatorDetection.ProductionOnly,
+            MaxOutstandingMessages = 1,
+            MaxOutstandingBytes = 1024,
+            PublishDelay = TimeSpan.FromMilliseconds(25)
+        };
+        var transport = new GooglePubSubTransport(options);
+        var services = new ServiceCollection();
+        services.AddSingleton<CallInvoker>(new UnusedCallInvoker());
+        using var provider = services.BuildServiceProvider();
+        var factory = new PubSubClientFactory(transport.Settings, provider);
+
+        var firstTopic = TopicName.FromProjectTopic("project", "first-topic");
+        var first = await factory.CreatePublisherClientAsync(firstTopic).ConfigureAwait(false);
+        try
+        {
+            options.ServiceEndpoint = "localhost:1";
+            options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
+            options.MaxOutstandingMessages = -1;
+            options.MaxOutstandingBytes = -1;
+            options.PublishDelay = TimeSpan.FromSeconds(-1);
+
+            var secondTopic = TopicName.FromProjectTopic("project", "second-topic");
+            var second = await factory.CreatePublisherClientAsync(secondTopic).ConfigureAwait(false);
+            try
+            {
+                Assert.Multiple(() =>
+                {
+                    Assert.That(first.TopicName, Is.EqualTo(firstTopic));
+                    Assert.That(second.TopicName, Is.EqualTo(secondTopic));
+                });
+            }
+            finally
+            {
+                await second.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await first.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
     // gRPC logs a GrpcChannel diagnostic when the address has a path, so channel construction alone produces a log entry.
     const string LoggingEndpoint = "http://example.invalid/withpath";
 
-    static GooglePubSubTransport Transport(string? serviceEndpoint = "localhost:1") => new()
-    {
-        EmulatorDetection = EmulatorDetection.ProductionOnly,
-        ServiceEndpoint = serviceEndpoint
-    };
+    static GooglePubSubTransportSettings Transport(string? serviceEndpoint = "localhost:1") =>
+        new GooglePubSubTransport(new GooglePubSubTransportOptions
+        {
+            EmulatorDetection = EmulatorDetection.ProductionOnly,
+            ServiceEndpoint = serviceEndpoint
+        }).Settings;
 
     static IServiceProvider ServicesWithInsecureCredentials()
     {

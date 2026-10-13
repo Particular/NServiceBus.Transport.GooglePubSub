@@ -18,17 +18,17 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
     readonly GooglePubSubMessageDispatcher dispatcher;
     readonly PubSubClientFactory factory;
 
-    public GooglePubSubTransportInfrastructure(GooglePubSubTransport transport, string projectId, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
+    public GooglePubSubTransportInfrastructure(GooglePubSubTransportSettings settings, PubSubEventTopology topology, string projectId, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
     {
         this.projectId = projectId;
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
         factory = new PubSubClientFactory(
-            transport,
+            settings,
             hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
 
-        dispatcher = new GooglePubSubMessageDispatcher(projectId, transport.Topology, factory, transport.ThrowOnMissingTopicWhenPublishing);
+        dispatcher = new GooglePubSubMessageDispatcher(projectId, topology, factory, settings.ThrowOnMissingTopicWhenPublishing);
         Dispatcher = dispatcher;
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
@@ -41,7 +41,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
                 projectId,
                 hostSettings.CriticalErrorAction,
                 receiveSetting.UsePublishSubscribe,
-                transport.Topology,
+                topology,
                 hostSettings.SetupInfrastructure,
                 factory);
         }
