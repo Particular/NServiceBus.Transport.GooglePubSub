@@ -11,16 +11,12 @@ using NUnit.Framework;
 public class GooglePubSubTransportTests
 {
     [Test]
-    public void Defaults_AreSetToExpectedValues()
-    {
+    public void Defaults_AreSetToExpectedValues() =>
         AssertDefaults(new GooglePubSubTransport().Settings);
-    }
 
     [Test]
-    public void Constructor_NullOptions_UsesDefaults()
-    {
+    public void Constructor_NullOptions_UsesDefaults() =>
         AssertDefaults(new GooglePubSubTransport(null).Settings);
-    }
 
     [Test]
     public void Bind_SetsAllScalarProperties()

@@ -23,10 +23,8 @@ public class GooglePubSubTransport : TransportDefinition
             defaultTransactionMode: TransportTransactionMode.ReceiveOnly,
             supportsDelayedDelivery: false,
             supportsPublishSubscribe: true,
-            supportsTTBR: false)
-    {
+            supportsTTBR: false) =>
         Settings = new GooglePubSubTransportSettings(options ?? new GooglePubSubTransportOptions());
-    }
 
     internal GooglePubSubTransportSettings Settings { get; }
 
