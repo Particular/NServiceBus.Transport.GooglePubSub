@@ -4,10 +4,6 @@ namespace Transport.GooglePubSub
     public class GooglePubSubTransport : NServiceBus.Transport.TransportDefinition
     {
         public GooglePubSubTransport() { }
-        public System.Action<Google.Cloud.PubSub.V1.PublisherClientBuilder>? CustomizePublisherClient { get; set; }
-        public System.Action<Google.Cloud.PubSub.V1.PublisherServiceApiClientBuilder>? CustomizePublisherServiceApiClient { get; set; }
-        public System.Action<Google.Cloud.PubSub.V1.SubscriberClientBuilder>? CustomizeSubscriberClient { get; set; }
-        public System.Action<Google.Cloud.PubSub.V1.SubscriberServiceApiClientBuilder>? CustomizeSubscriberServiceApiClient { get; set; }
         public Google.Api.Gax.EmulatorDetection EmulatorDetection { get; set; }
         public string? Endpoint { get; set; }
         public long? MaxOutstandingBytes { get; set; }

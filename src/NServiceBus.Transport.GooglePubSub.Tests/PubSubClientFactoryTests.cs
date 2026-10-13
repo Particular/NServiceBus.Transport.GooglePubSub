@@ -20,98 +20,26 @@ using NUnit.Framework;
 public class PubSubClientFactoryTests
 {
     [Test]
-    public async Task PublisherAdminCallback_RunsAfterTransportSettings()
+    public async Task PublisherClient_UsesRequestedTopic()
     {
-        var transport = Transport();
+        var topic = TopicName.FromProjectTopic("project", "topic");
+        var factory = new PubSubClientFactory(Transport(), ServicesWithInsecureCredentials());
 
-        var builder = await BuildPublisherAdmin(transport, serviceProvider: null, CancellationToken.None).ConfigureAwait(false);
+        var client = await factory.CreatePublisherClientAsync(topic, CancellationToken.None).ConfigureAwait(false);
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(builder.Endpoint, Is.EqualTo(transport.Endpoint));
-            Assert.That(builder.EmulatorDetection, Is.EqualTo(transport.EmulatorDetection));
-        });
+        Assert.That(client.TopicName, Is.EqualTo(topic));
+        await client.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     [Test]
-    public async Task SubscriberAdminCallback_RunsAfterTransportSettings()
+    public async Task SubscriberClient_UsesRequestedSubscription()
     {
-        SubscriberServiceApiClientBuilder? captured = null;
-        var transport = Transport();
-        transport.CustomizeSubscriberServiceApiClient = builder =>
-        {
-            UseInsecureCredentials(builder);
-            captured = builder;
-        };
+        var subscription = SubscriptionName.FromProjectSubscription("project", "subscription");
+        var factory = new PubSubClientFactory(Transport(), ServicesWithInsecureCredentials());
 
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
-        await factory.GetSubscriberAdminAsync(CancellationToken.None).ConfigureAwait(false);
+        var client = await factory.CreateSubscriberClientAsync(subscription, CancellationToken.None).ConfigureAwait(false);
 
-        Assert.That(captured, Is.Not.Null);
-        Assert.Multiple(() =>
-        {
-            Assert.That(captured!.Endpoint, Is.EqualTo(transport.Endpoint));
-            Assert.That(captured.EmulatorDetection, Is.EqualTo(transport.EmulatorDetection));
-        });
-    }
-
-    [Test]
-    public async Task PublisherCallback_CannotReplaceTransportOwnedSettings()
-    {
-        PublisherClientBuilder? captured = null;
-        var expectedTopic = TopicName.FromProjectTopic("project", "expected");
-        var transport = Transport();
-        transport.MaxOutstandingMessages = 10;
-        transport.MaxOutstandingBytes = 20;
-        transport.PublishDelay = TimeSpan.FromMilliseconds(30);
-        transport.CustomizePublisherClient = builder =>
-        {
-            UseInsecureCredentials(builder);
-            builder.TopicName = TopicName.FromProjectTopic("project", "callback");
-            captured = builder;
-        };
-
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
-        await factory.CreatePublisherClientAsync(expectedTopic, CancellationToken.None).ConfigureAwait(false);
-
-        Assert.That(captured, Is.Not.Null);
-        Assert.Multiple(() =>
-        {
-            Assert.That(captured!.TopicName, Is.EqualTo(expectedTopic));
-            Assert.That(captured.Settings.BatchingSettings.ElementCountThreshold, Is.EqualTo(10));
-            Assert.That(captured.Settings.BatchingSettings.ByteCountThreshold, Is.EqualTo(20));
-            Assert.That(captured.Settings.BatchingSettings.DelayThreshold, Is.EqualTo(TimeSpan.FromMilliseconds(30)));
-        });
-    }
-
-    [Test]
-    public async Task SubscriberCallback_CannotReplaceSubscriptionName()
-    {
-        SubscriberClientBuilder? captured = null;
-        var expectedSubscription = SubscriptionName.FromProjectSubscription("project", "expected");
-        var transport = Transport();
-        transport.CustomizeSubscriberClient = builder =>
-        {
-            UseInsecureCredentials(builder);
-            builder.SubscriptionName = SubscriptionName.FromProjectSubscription("project", "callback");
-            captured = builder;
-        };
-
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
-        await factory.CreateSubscriberClientAsync(expectedSubscription, CancellationToken.None).ConfigureAwait(false);
-
-        Assert.That(captured?.SubscriptionName, Is.EqualTo(expectedSubscription));
-    }
-
-    [Test]
-    public async Task WithoutServiceProvider_DoesNotQueryDependencyInjection()
-    {
-        var recorder = new RecordingServiceProvider();
-        var factory = new PubSubClientFactory(Transport(), serviceProvider: null);
-
-        await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
-
-        Assert.That(recorder.RequestedTypes, Is.Empty);
+        Assert.That(client.SubscriptionName, Is.EqualTo(subscription));
     }
 
     [Test]
@@ -134,7 +62,7 @@ public class PubSubClientFactoryTests
         services.AddGrpcNetClientAdapter();
         services.AddSingleton(GoogleCredential.FromAccessToken("test-token"));
         var recorder = new DelegatingRecordingServiceProvider(services.BuildServiceProvider());
-        var factory = new PubSubClientFactory(Transport(insecureCredentials: false), recorder);
+        var factory = new PubSubClientFactory(Transport(), recorder);
 
         await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -144,10 +72,8 @@ public class PubSubClientFactoryTests
     [Test]
     public async Task ChannelCredentials_RegisteredInDi_AreResolved()
     {
-        var services = new ServiceCollection();
-        services.AddSingleton(ChannelCredentials.Insecure);
-        var recorder = new DelegatingRecordingServiceProvider(services.BuildServiceProvider());
-        var factory = new PubSubClientFactory(Transport(insecureCredentials: false), recorder);
+        var recorder = new DelegatingRecordingServiceProvider(ServicesWithInsecureCredentials());
+        var factory = new PubSubClientFactory(Transport(), recorder);
 
         await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -155,14 +81,17 @@ public class PubSubClientFactoryTests
     }
 
     [Test]
-    public async Task RegisteredGrpcChannelOptions_AreApplied()
+    public async Task RegisteredGrpcChannelOptions_AreResolved()
     {
         var services = new ServiceCollection();
+        services.AddSingleton(ChannelCredentials.Insecure);
         services.AddSingleton(GrpcChannelOptions.Empty.WithMaxReceiveMessageSize(10));
+        var recorder = new DelegatingRecordingServiceProvider(services.BuildServiceProvider());
+        var factory = new PubSubClientFactory(Transport(), recorder);
 
-        var builder = await BuildPublisherAdmin(Transport(), services.BuildServiceProvider(), CancellationToken.None).ConfigureAwait(false);
+        await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
-        Assert.That(builder.GrpcChannelOptions?.MaxReceiveMessageSize, Is.EqualTo(10));
+        Assert.That(recorder.RequestedTypes, Contains.Item(typeof(GrpcChannelOptions)));
     }
 
     [Test]
@@ -171,12 +100,12 @@ public class PubSubClientFactoryTests
         var callInvoker = new UnusedCallInvoker();
         var services = new ServiceCollection();
         services.AddSingleton<CallInvoker>(callInvoker);
+        var factory = new PubSubClientFactory(Transport(endpoint: null), services.BuildServiceProvider());
 
-        // GAX rejects a CallInvoker combined with an endpoint or credentials.
-        var transport = Transport(endpoint: null, insecureCredentials: false);
-        var builder = await BuildPublisherAdmin(transport, services.BuildServiceProvider(), CancellationToken.None).ConfigureAwait(false);
+        var client = await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
-        Assert.That(builder.CallInvoker, Is.SameAs(callInvoker));
+        Assert.That(async () => await client.GetTopicAsync(TopicName.FromProjectTopic("project", "topic")).ConfigureAwait(false),
+            Throws.TypeOf<NotSupportedException>());
     }
 
     [Test]
@@ -196,6 +125,7 @@ public class PubSubClientFactoryTests
         var logCapture = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logCapture).SetMinimumLevel(LogLevel.Debug));
+        services.AddSingleton(ChannelCredentials.Insecure);
         var factory = new PubSubClientFactory(Transport(LoggingEndpoint), services.BuildServiceProvider());
 
         await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
@@ -209,6 +139,7 @@ public class PubSubClientFactoryTests
         var logCapture = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logCapture).SetMinimumLevel(LogLevel.Debug));
+        services.AddSingleton(ChannelCredentials.Insecure);
         services.AddGrpcNetClientAdapter();
         var factory = new PubSubClientFactory(Transport(LoggingEndpoint), services.BuildServiceProvider());
 
@@ -223,6 +154,7 @@ public class PubSubClientFactoryTests
         var logCapture = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logCapture).SetMinimumLevel(LogLevel.Debug));
+        services.AddSingleton(ChannelCredentials.Insecure);
         services.AddRestGrpcAdapter();
         var factory = new PubSubClientFactory(Transport(LoggingEndpoint), services.BuildServiceProvider());
 
@@ -236,6 +168,7 @@ public class PubSubClientFactoryTests
     {
         var optionsApplied = false;
         var services = new ServiceCollection();
+        services.AddSingleton(ChannelCredentials.Insecure);
         services.AddGrpcNetClientAdapter((_, options) =>
         {
             optionsApplied = true;
@@ -252,6 +185,7 @@ public class PubSubClientFactoryTests
     public async Task RegisteredGrpcCoreAdapter_IsNotReplaced()
     {
         var services = new ServiceCollection();
+        services.AddSingleton(ChannelCredentials.Insecure);
         services.AddGrpcCoreAdapter();
         var factory = new PubSubClientFactory(Transport(), services.BuildServiceProvider());
 
@@ -264,90 +198,69 @@ public class PubSubClientFactoryTests
     [Test]
     public async Task AdminClients_AreBuiltOncePerFactory()
     {
-        var publisherBuilds = 0;
-        var subscriberBuilds = 0;
-        var transport = Transport();
-        transport.CustomizePublisherServiceApiClient = builder =>
-        {
-            Interlocked.Increment(ref publisherBuilds);
-            UseInsecureCredentials(builder);
-        };
-        transport.CustomizeSubscriberServiceApiClient = builder =>
-        {
-            Interlocked.Increment(ref subscriberBuilds);
-            UseInsecureCredentials(builder);
-        };
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
+        var provider = new CountingCredentialServiceProvider();
+        var factory = new PubSubClientFactory(Transport(), provider);
 
         var publishers = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => factory.GetPublisherAdminAsync(CancellationToken.None))).ConfigureAwait(false);
         var subscribers = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => factory.GetSubscriberAdminAsync(CancellationToken.None))).ConfigureAwait(false);
 
         Assert.Multiple(() =>
         {
-            Assert.That(publisherBuilds, Is.EqualTo(1));
-            Assert.That(subscriberBuilds, Is.EqualTo(1));
+            Assert.That(provider.Resolutions, Is.EqualTo(2));
             Assert.That(publishers.Distinct().Count(), Is.EqualTo(1));
             Assert.That(subscribers.Distinct().Count(), Is.EqualTo(1));
         });
     }
 
     [Test]
+    public async Task AdminBuild_StartsOutsideCacheLockWithoutThreadPoolScheduling()
+    {
+        var callingThread = Environment.CurrentManagedThreadId;
+        var provider = new RecordingThreadCredentialServiceProvider();
+        var factory = new PubSubClientFactory(Transport(), provider);
+
+        await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
+
+        Assert.That(provider.ResolutionThread, Is.EqualTo(callingThread));
+    }
+
+    [Test]
     public async Task CanceledCaller_DoesNotPreventLaterCallers()
     {
-        var builds = 0;
-        using var buildStarted = new SemaphoreSlim(0);
-        using var releaseBuild = new SemaphoreSlim(0);
-        var transport = Transport();
-        transport.CustomizePublisherServiceApiClient = builder =>
-        {
-            Interlocked.Increment(ref builds);
-            buildStarted.Release();
-            releaseBuild.Wait();
-            UseInsecureCredentials(builder);
-        };
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
+        using var provider = new BlockingCredentialServiceProvider();
+        var factory = new PubSubClientFactory(Transport(), provider);
 
+        var build = Task.Run(() => factory.GetPublisherAdminAsync(CancellationToken.None), CancellationToken.None);
+        await provider.ResolutionStarted.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         using var cancellation = new CancellationTokenSource();
-        var canceledCaller = factory.GetPublisherAdminAsync(cancellation.Token);
-        await buildStarted.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         await cancellation.CancelAsync().ConfigureAwait(false);
 
-        await Assert.ThrowsAsync<TaskCanceledException>(() => canceledCaller).ConfigureAwait(false);
+        await Assert.ThrowsAsync<TaskCanceledException>(() => factory.GetPublisherAdminAsync(cancellation.Token)).ConfigureAwait(false);
 
-        releaseBuild.Release();
-        var client = await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
+        provider.ReleaseResolution();
+        var client = await build.ConfigureAwait(false);
 
         Assert.That(client, Is.Not.Null);
-        Assert.That(builds, Is.EqualTo(1));
+        Assert.That(provider.Resolutions, Is.EqualTo(1));
     }
 
     [Test]
     public async Task FailedAdminBuild_IsRetriedOnNextCall()
     {
-        var builds = 0;
-        var transport = Transport();
-        transport.CustomizePublisherServiceApiClient = builder =>
-        {
-            if (Interlocked.Increment(ref builds) == 1)
-            {
-                throw new InvalidOperationException("Simulated transient failure.");
-            }
-
-            UseInsecureCredentials(builder);
-        };
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
+        var provider = new FailingOnceCredentialServiceProvider();
+        var factory = new PubSubClientFactory(Transport(), provider);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => factory.GetPublisherAdminAsync(CancellationToken.None)).ConfigureAwait(false);
         var client = await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
         Assert.That(client, Is.Not.Null);
-        Assert.That(builds, Is.EqualTo(2));
+        Assert.That(provider.Resolutions, Is.EqualTo(2));
     }
 
     [Test]
     public async Task Shutdown_ReleasesOwnedAdminChannels()
     {
-        var factory = new PubSubClientFactory(Transport(), serviceProvider: null);
+        var factory = new PubSubClientFactory(Transport(), ServicesWithInsecureCredentials());
         var admin = await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
 
         await factory.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
@@ -359,7 +272,7 @@ public class PubSubClientFactoryTests
     [Test]
     public async Task GetAdminClientAfterShutdown_ThrowsObjectDisposedException()
     {
-        var factory = new PubSubClientFactory(Transport(), serviceProvider: null);
+        var factory = new PubSubClientFactory(Transport(), ServicesWithInsecureCredentials());
         await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false);
         await factory.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -370,23 +283,15 @@ public class PubSubClientFactoryTests
     [Test]
     public async Task Shutdown_WaitsForInFlightAdminBuildAndReleasesItsChannel()
     {
-        using var buildStarted = new SemaphoreSlim(0);
-        using var releaseBuild = new SemaphoreSlim(0);
-        var transport = Transport();
-        transport.CustomizePublisherServiceApiClient = builder =>
-        {
-            buildStarted.Release();
-            releaseBuild.Wait();
-            UseInsecureCredentials(builder);
-        };
-        var factory = new PubSubClientFactory(transport, serviceProvider: null);
+        using var provider = new BlockingCredentialServiceProvider();
+        var factory = new PubSubClientFactory(Transport(), provider);
 
-        var build = factory.GetPublisherAdminAsync(CancellationToken.None);
-        await buildStarted.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        var build = Task.Run(() => factory.GetPublisherAdminAsync(CancellationToken.None), CancellationToken.None);
+        await provider.ResolutionStarted.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         var shutdown = factory.ShutdownAsync(CancellationToken.None);
 
         Assert.That(shutdown.IsCompleted, Is.False);
-        releaseBuild.Release();
+        provider.ReleaseResolution();
         var admin = await build.ConfigureAwait(false);
         await shutdown.ConfigureAwait(false);
 
@@ -397,43 +302,17 @@ public class PubSubClientFactoryTests
     // gRPC logs a GrpcChannel diagnostic when the address has a path, so channel construction alone produces a log entry.
     const string LoggingEndpoint = "http://example.invalid/withpath";
 
-    // ProductionOnly keeps tests independent of PUBSUB_EMULATOR_HOST. Insecure credentials avoid an ADC lookup.
-    static GooglePubSubTransport Transport(string? endpoint = "localhost:1", bool insecureCredentials = true)
+    static GooglePubSubTransport Transport(string? endpoint = "localhost:1") => new()
     {
-        var transport = new GooglePubSubTransport
-        {
-            EmulatorDetection = EmulatorDetection.ProductionOnly,
-            Endpoint = endpoint
-        };
+        EmulatorDetection = EmulatorDetection.ProductionOnly,
+        Endpoint = endpoint
+    };
 
-        if (insecureCredentials)
-        {
-            transport.CustomizePublisherServiceApiClient = UseInsecureCredentials;
-            transport.CustomizeSubscriberServiceApiClient = UseInsecureCredentials;
-            transport.CustomizePublisherClient = UseInsecureCredentials;
-            transport.CustomizeSubscriberClient = UseInsecureCredentials;
-        }
-
-        return transport;
-    }
-
-    static void UseInsecureCredentials<TClient>(ClientBuilderBase<TClient> builder) where TClient : class =>
-        builder.ChannelCredentials = ChannelCredentials.Insecure;
-
-    static async Task<PublisherServiceApiClientBuilder> BuildPublisherAdmin(GooglePubSubTransport transport, IServiceProvider? serviceProvider, CancellationToken cancellationToken)
+    static IServiceProvider ServicesWithInsecureCredentials()
     {
-        PublisherServiceApiClientBuilder? captured = null;
-        var configure = transport.CustomizePublisherServiceApiClient;
-        transport.CustomizePublisherServiceApiClient = builder =>
-        {
-            configure?.Invoke(builder);
-            captured = builder;
-        };
-
-        var factory = new PubSubClientFactory(transport, serviceProvider);
-        await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
-
-        return captured ?? throw new InvalidOperationException("The builder callback was not invoked.");
+        var services = new ServiceCollection();
+        services.AddSingleton(ChannelCredentials.Insecure);
+        return services.BuildServiceProvider();
     }
 
     sealed class RecordingServiceProvider : IServiceProvider
@@ -443,6 +322,10 @@ public class PubSubClientFactoryTests
         public object? GetService(Type serviceType)
         {
             RequestedTypes.Add(serviceType);
+            if (serviceType == typeof(ChannelCredentials))
+            {
+                return ChannelCredentials.Insecure;
+            }
             return null;
         }
     }
@@ -455,6 +338,85 @@ public class PubSubClientFactoryTests
         {
             RequestedTypes.Add(serviceType);
             return inner.GetService(serviceType);
+        }
+    }
+
+    sealed class CountingCredentialServiceProvider : IServiceProvider
+    {
+        public int Resolutions;
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == typeof(ChannelCredentials))
+            {
+                Interlocked.Increment(ref Resolutions);
+                return ChannelCredentials.Insecure;
+            }
+            return null;
+        }
+    }
+
+    sealed class RecordingThreadCredentialServiceProvider : IServiceProvider
+    {
+        public int ResolutionThread { get; private set; }
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == typeof(ChannelCredentials))
+            {
+                ResolutionThread = Environment.CurrentManagedThreadId;
+                return ChannelCredentials.Insecure;
+            }
+            return null;
+        }
+    }
+
+    sealed class FailingOnceCredentialServiceProvider : IServiceProvider
+    {
+        public int Resolutions;
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType != typeof(ChannelCredentials))
+            {
+                return null;
+            }
+
+            if (Interlocked.Increment(ref Resolutions) == 1)
+            {
+                throw new InvalidOperationException("Simulated transient failure.");
+            }
+
+            return ChannelCredentials.Insecure;
+        }
+    }
+
+    sealed class BlockingCredentialServiceProvider : IServiceProvider, IDisposable
+    {
+        readonly SemaphoreSlim release = new(0);
+
+        public SemaphoreSlim ResolutionStarted { get; } = new(0);
+        public int Resolutions;
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType != typeof(ChannelCredentials))
+            {
+                return null;
+            }
+
+            Interlocked.Increment(ref Resolutions);
+            ResolutionStarted.Release();
+            release.Wait();
+            return ChannelCredentials.Insecure;
+        }
+
+        public void ReleaseResolution() => release.Release();
+
+        public void Dispose()
+        {
+            ResolutionStarted.Dispose();
+            release.Dispose();
         }
     }
 

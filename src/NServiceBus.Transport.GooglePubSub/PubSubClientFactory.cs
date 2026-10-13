@@ -79,11 +79,11 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
         await Task.WhenAll(channelShutdowns).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // Builds run outside the lock and ignore caller cancellation, so user callbacks never run under the lock
-    // and one canceled caller cannot cache a canceled task for every caller.
+    // A shared build ignores caller cancellation. Each caller can still cancel its own wait.
     // A faulted build is replaced on the next call so a transient failure does not break later subscriptions.
     Task<TClient> GetOrBuildAdmin<TClient>(ref Task<TClient>? cached, Func<CancellationToken, Task<TClient>> build, CancellationToken cancellationToken)
     {
+        TaskCompletionSource<TClient>? completion = null;
         Task<TClient> current;
         lock (adminClientsLock)
         {
@@ -91,13 +91,35 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
 
             if (cached is null || cached.IsFaulted || cached.IsCanceled)
             {
-                cached = Task.Run(() => build(CancellationToken.None), CancellationToken.None);
+                completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                cached = completion.Task;
             }
 
             current = cached;
         }
 
+        if (completion is not null)
+        {
+            _ = CompleteBuildAsync(completion, build, CancellationToken.None);
+        }
+
         return current.WaitAsync(cancellationToken);
+    }
+
+    static async Task CompleteBuildAsync<TClient>(TaskCompletionSource<TClient> completion, Func<CancellationToken, Task<TClient>> build, CancellationToken cancellationToken)
+    {
+        try
+        {
+            completion.TrySetResult(await build(cancellationToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            completion.TrySetCanceled(ex.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+            completion.TrySetException(ex);
+        }
     }
 
     async Task<PublisherServiceApiClient> BuildPublisherAdminAsync(CancellationToken cancellationToken)
@@ -107,7 +129,6 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
             EmulatorDetection = transport.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
-        transport.CustomizePublisherServiceApiClient?.Invoke(builder);
         var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
         TrackOwnedChannel(builder.LastCreatedChannel);
         return client;
@@ -120,7 +141,6 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
             EmulatorDetection = transport.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
-        transport.CustomizeSubscriberServiceApiClient?.Invoke(builder);
         var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
         TrackOwnedChannel(builder.LastCreatedChannel);
         return client;
@@ -148,8 +168,6 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
             EmulatorDetection = transport.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
-        transport.CustomizePublisherClient?.Invoke(builder);
-        // Resource identity and batching belong to the transport, so callbacks cannot replace them.
         builder.TopicName = topicName;
         var batchingSettings = BuildBatchingSettings();
         if (batchingSettings is not null)
@@ -168,8 +186,6 @@ sealed class PubSubClientFactory(GooglePubSubTransport transport, IServiceProvid
             EmulatorDetection = transport.EmulatorDetection
         };
         ApplyCommonTransportSettings(builder);
-        transport.CustomizeSubscriberClient?.Invoke(builder);
-        // Resource identity belongs to the transport, so callbacks cannot replace it.
         builder.SubscriptionName = subscriptionName;
         return BuildAsync(builder, cancellationToken);
     }

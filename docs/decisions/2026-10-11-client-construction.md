@@ -65,12 +65,16 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 - GAX controls credential precedence and token refresh.
 - Google runtime project discovery remains a fallback for deployments hosted on Google Cloud.
 - The factory uses ADC when no service provider is available.
-- The four `Customize*` callbacks provide access to each Google client builder.
 - Users register `AddGrpcNetClientAdapter` only when they need custom `GrpcChannelOptions` or another adapter.
+- The transport exposes supported behavior through focused properties and DI instead of callbacks for complete Google client builders.
 - GAX also applies a registered `Google.Api.Gax.Grpc.GrpcChannelOptions` and a registered `CallInvoker`. A `CallInvoker` replaces channel creation, so GAX rejects it when `Endpoint` or credentials are also set.
 - `Grpc.Net.Client` logs every non-OK status at `Information`, which is the host's default level. This includes statuses the transport handles: `AlreadyExists` during installation and `NotFound` for unprovisioned event topics. Users who find these entries noisy can set the `Grpc.Net.Client` category to `Warning`. Connection and call diagnostics use `Debug` and `Trace`, so they appear only when users lower the level.
 
 ## Alternative approaches
+
+### Expose complete client builders through callbacks
+
+Builder callbacks would expose settings that conflict with transport-owned resource names, endpoint selection, batching, and concurrency. They would also make unsupported features such as message ordering appear configurable. Focused transport properties can be added when a supported use case requires them.
 
 ### Expose a credential property
 

@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Api.Gax;
-using Google.Cloud.PubSub.V1;
 using NServiceBus;
 using NServiceBus.Transport;
 
@@ -82,34 +81,10 @@ public class GooglePubSubTransport : TransportDefinition
 
     /// <summary>
     /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default
-    /// is <see cref="Google.Api.Gax.EmulatorDetection.EmulatorOrProduction"/>, which checks
+    /// is <see cref="EmulatorDetection.EmulatorOrProduction"/>, which checks
     /// <c>PUBSUB_EMULATOR_HOST</c> and connects to the emulator when it is set.
     /// </summary>
     public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.EmulatorOrProduction;
-
-    /// <summary>
-    /// Configures the <see cref="PublisherServiceApiClientBuilder"/> used for topic administration.
-    /// The callback runs after <see cref="Endpoint"/> and <see cref="EmulatorDetection"/> are applied.
-    /// </summary>
-    public Action<PublisherServiceApiClientBuilder>? CustomizePublisherServiceApiClient { get; set; }
-
-    /// <summary>
-    /// Configures the <see cref="SubscriberServiceApiClientBuilder"/> used for subscription administration.
-    /// The callback runs after <see cref="Endpoint"/> and <see cref="EmulatorDetection"/> are applied.
-    /// </summary>
-    public Action<SubscriberServiceApiClientBuilder>? CustomizeSubscriberServiceApiClient { get; set; }
-
-    /// <summary>
-    /// Configures the <see cref="PublisherClientBuilder"/> used for each destination topic.
-    /// The transport applies the topic name and batching settings after this callback.
-    /// </summary>
-    public Action<PublisherClientBuilder>? CustomizePublisherClient { get; set; }
-
-    /// <summary>
-    /// Configures the <see cref="SubscriberClientBuilder"/> used for each active subscription.
-    /// The transport applies the subscription name after this callback.
-    /// </summary>
-    public Action<SubscriberClientBuilder>? CustomizeSubscriberClient { get; set; }
 
     /// <inheritdoc />
     public override async Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)

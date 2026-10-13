@@ -25,22 +25,6 @@ public class GooglePubSubTransportDefaultsTests
         Assert.That(transport.Endpoint, Is.Null);
 
     [Test]
-    public void CustomizePublisherServiceApiClient_DefaultsToNull() =>
-        Assert.That(transport.CustomizePublisherServiceApiClient, Is.Null);
-
-    [Test]
-    public void CustomizeSubscriberServiceApiClient_DefaultsToNull() =>
-        Assert.That(transport.CustomizeSubscriberServiceApiClient, Is.Null);
-
-    [Test]
-    public void CustomizePublisherClient_DefaultsToNull() =>
-        Assert.That(transport.CustomizePublisherClient, Is.Null);
-
-    [Test]
-    public void CustomizeSubscriberClient_DefaultsToNull() =>
-        Assert.That(transport.CustomizeSubscriberClient, Is.Null);
-
-    [Test]
     public void ThrowOnMissingTopicWhenPublishing_DefaultsToFalse() =>
         Assert.That(transport.ThrowOnMissingTopicWhenPublishing, Is.False);
 
