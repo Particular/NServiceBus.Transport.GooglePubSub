@@ -6,15 +6,15 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using NServiceBus.Extensibility;
 using NServiceBus.Transport;
 
 sealed class GooglePubSubMessageReceiver : IMessageReceiver
 {
-    readonly string projectId;
+    readonly GooglePubSubTransportSettings settings;
     readonly Action<string, Exception, CancellationToken> criticalErrorAction;
+    readonly PubSubClientFactory factory;
 
     // In-memory failure counting for now, same approach as the SQL Server/PostgreSQL and MSMQ transports
     // TODO look at alternatives ((delivery_attempt + dead-letter topic)) as it's imprecise when scaled out across instances.
@@ -40,13 +40,14 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     OnMessage? onMessage;
     OnError? onError;
 
-    public GooglePubSubMessageReceiver(string id, string receiveAddress, string projectId, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure)
+    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory)
     {
         Id = id;
         ReceiveAddress = receiveAddress;
-        this.projectId = projectId;
+        this.settings = settings;
         this.criticalErrorAction = criticalErrorAction;
-        Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(projectId, receiveAddress, topology, this, setupInfrastructure) : null;
+        this.factory = factory;
+        Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
     public string Id { get; }
@@ -108,13 +109,9 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     async Task<SubscriberClient> BuildAndStartPump(string subscriptionId, CancellationToken cancellationToken)
     {
-        var subscriptionName = SubscriptionName.FromProjectSubscription(projectId, subscriptionId);
+        var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
 
-        var subscriberClient = await new SubscriberClientBuilder
-        {
-            SubscriptionName = subscriptionName,
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberClient = await factory.CreateSubscriberClientAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
 
         // StartAsync's returned task only completes once the client is stopped (via StopReceive/
         // StopSubscriptionPump); intentionally not awaited here, this method's job is just to get

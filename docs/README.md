@@ -15,7 +15,9 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
-This repository has no design pages yet. Link each design page here when it is added.
+- [Transport configuration](configuration.md) — which settings support configuration binding and when the transport captures them
+- [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
+- [Exactly-once delivery](decisions/2026-10-14-exactly-once-delivery.md) — why the transport does not expose Pub/Sub's exactly-once delivery setting
 
 ## Decisions and rationale
 
@@ -26,3 +28,7 @@ This repository has no design pages yet. Link each design page here when it is a
 A pull request appears here only when it is the canonical record for a decision area. It establishes a durable constraint or convention, or rejects an alternative likely to return, and no `docs/` file or ADR covers it. This list omits bug fixes and routine changes; find them with `git log` and `gh pr view`.
 
 Keep this index current when a canonical source is added, replaced, or retired; link, do not copy.
+
+| Pull request | Decision area |
+|---|---|
+| [#15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15) | Configuration binding, publish batching settings, project ID discovery, and publisher shutdown |

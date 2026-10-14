@@ -1,0 +1,120 @@
+# Configure the Google Pub/Sub transport
+
+Bind `GooglePubSubTransportOptions` to a configuration section, then pass it to the transport constructor:
+
+```csharp
+using System;
+using Microsoft.Extensions.Configuration;
+using NServiceBus;
+using Transport.GooglePubSub;
+
+var options = new GooglePubSubTransportOptions();
+configuration.GetSection("GooglePubSub").Bind(options);
+
+options.PublishDelay = TimeSpan.FromMilliseconds(25);
+
+var transport = new GooglePubSubTransport(options);
+transport.Topology.PublishTo<MyEvent>("my-topic");
+endpointConfiguration.UseTransport(transport);
+```
+
+The application supplies `configuration`, `endpointConfiguration`, and the `MyEvent` message type. Binding requires the `Microsoft.Extensions.Configuration.Binder` package.
+
+`Get<GooglePubSubTransportOptions>()` can also create and bind the options. The section name is chosen by the application.
+
+## Settings
+
+| Property | Default | Purpose |
+|---|---|---|
+| `ProjectId` | `null` | Identifies the project containing the Pub/Sub resources; initialization discovers it when empty. |
+| `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. |
+| `EmulatorDetection` | `EmulatorOrProduction` | Selects the emulator when `PUBSUB_EMULATOR_HOST` is set, or production otherwise. |
+| `MaxOutstandingMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
+| `MaxOutstandingBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
+| `PublishDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
+| `ThrowOnMissingTopicWhenPublishing` | `false` | Throws for missing event topics instead of logging a warning and skipping the publish. |
+
+`Topology` remains a code-based configuration API on the transport. The [client-construction decision](decisions/2026-10-11-client-construction.md) explains why the transport owns clients and resolves credentials through dependency injection (DI).
+
+## Configuration lifecycle
+
+The options object stays mutable. The transport copies all seven values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
+
+Omitting the constructor argument, or passing `null`, uses the options defaults. Each transport captures its own settings, even when transports share an options object.
+
+Initialization resolves an empty project ID from `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, or Google Cloud runtime metadata, in that order. It fails when no project ID is available.
+
+The transport then creates immutable internal settings from the snapshot and the resolved project ID. All runtime components use these settings for the resource project.
+
+Administration clients, subscribers, and lazily created publishers use the captured settings. Configuration reload does not reconfigure a running transport; construct a new transport and restart the endpoint to apply changes.
+
+Applications using Microsoft's options services can pass `IOptions<GooglePubSubTransportOptions>.Value` to the constructor. The transport does not require these services or subscribe to `IOptionsMonitor<T>` updates.
+
+The capture boundary applies only to `GooglePubSubTransportOptions`. Configure topology mappings and inherited NServiceBus transport settings before endpoint startup.
+
+See Microsoft's [options pattern guidance](https://learn.microsoft.com/en-us/dotnet/core/extensions/options) and [guidance for library authors](https://learn.microsoft.com/en-us/dotnet/core/extensions/options-library-authors) for binding and DI registration.
+
+## Connection model
+
+A service endpoint is a network address (host:port) that a gRPC client connects to, for example `pubsub.googleapis.com:443`, or a regional one like `us-central1-pubsub.googleapis.com:443`.
+
+| Concept | What it actually is | Where it lives in this transport |
+|---|---|---|
+| **Service endpoint** | The network address to connect to | `ServiceEndpoint` → `ClientBuilderBase.Endpoint`, applied in `PubSubClientFactory.ApplyCommonTransportSettings` |
+| **Credentials** | How the channel authenticates to that endpoint | Resolved by GAX; see [Credentials and client customization](#credentials-and-client-customization) below |
+| **gRPC adapter** | Which underlying gRPC implementation builds the connection | `builder.GrpcAdapter`; see [Credentials and client customization](#credentials-and-client-customization) below |
+| **Channel** | The live network connection(s) to the service endpoint, built by the chosen adapter using those credentials. Multiplexes many concurrent RPC calls | `ChannelBase` / `Grpc.Net.Client.GrpcChannel`; tracked via `builder.LastCreatedChannel` and `PubSubClientFactory.ownedAdminChannels` for the clients this factory owns |
+| **Client** | The generated, strongly-typed API surface that issues RPCs over a channel | `PublisherServiceApiClient` / `SubscriberServiceApiClient` (topic/subscription **administration**); `PublisherClient` / `SubscriberClient` (actual **publish/receive**) |
+| **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection` (default `EmulatorOrProduction`, checks `PUBSUB_EMULATOR_HOST`) |
+
+A `ClientBuilderBase<TClient>` is what ties these inputs together. Given a service endpoint, a gRPC adapter, credentials, and the emulator-detection policy, building it produces both a channel (the live connection) and a client (the typed wrapper bound to that channel):
+
+```mermaid
+flowchart LR
+    SE["Service endpoint<br/>(host:port)"]
+    ED["Emulator detection"]
+    AD["gRPC adapter<br/>(GrpcNetClientAdapter by default)"]
+    CR["Credentials<br/>(DI or Application Default Credentials)"]
+
+    SE --> B
+    ED --> B
+    AD --> B
+    CR --> B
+
+    B["ClientBuilderBase&lt;TClient&gt;.BuildAsync()<br/>(PublisherClientBuilder, SubscriberClientBuilder,<br/>PublisherServiceApiClientBuilder, SubscriberServiceApiClientBuilder)"]
+
+    B --> CH["gRPC channel<br/>(owned, or pooled and shared process-wide)"]
+    CH --> CL["Client"]
+
+    CL --> ADM["Administration clients<br/>PublisherServiceApiClient<br/>SubscriberServiceApiClient<br/>(create/delete topics and subscriptions)"]
+    CL --> DATA["Data-plane clients<br/>PublisherClient<br/>SubscriberClient<br/>(publish and receive messages)"]
+```
+
+Two clients exist per direction because Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (actually publishing or receiving messages). All four go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
+
+## Credentials and client customization
+
+The transport constructs its own Google Cloud clients. It does not use pre-built clients registered in DI.
+
+GAX resolves `ChannelCredentials`, `ICredential`, or `GoogleCredential` from the host's service provider. If no credential is registered, it uses [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials).
+
+For example, an application can register a `GoogleCredential`:
+
+```csharp
+using Google.Apis.Auth.OAuth2;
+using Microsoft.Extensions.DependencyInjection;
+
+services.AddSingleton(GoogleCredential.FromJson(json));
+```
+
+The application supplies `services` and the credential JSON in `json`.
+
+Register `AddGrpcNetClientAdapter` when you need custom `GrpcChannelOptions`, or register another gRPC transport adapter. Otherwise, the factory configures the default adapter to use the host's service provider for channel logging. A registered `RestGrpcAdapter` does not take precedence because Pub/Sub clients use gRPC and GAX skips that adapter.
+
+GAX also applies a registered `Google.Api.Gax.Grpc.GrpcChannelOptions` and a registered `CallInvoker`. A `CallInvoker` replaces channel creation, so GAX rejects it when an endpoint or credentials are also set.
+
+## gRPC logging
+
+At the host's default `Information` log level, `Grpc.Net.Client` logs non-OK statuses, including statuses the transport handles. Examples include `AlreadyExists` during installation and `NotFound` for unprovisioned event topics.
+
+Set the `Grpc.Net.Client` category to `Warning` to suppress these informational entries. Connection and call diagnostics use `Debug` and `Trace`.

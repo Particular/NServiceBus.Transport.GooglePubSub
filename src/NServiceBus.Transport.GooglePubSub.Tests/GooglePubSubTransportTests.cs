@@ -1,0 +1,230 @@
+namespace NServiceBus.Transport.GooglePubSub.Tests;
+
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using global::Transport.GooglePubSub;
+using Google.Api.Gax;
+using Microsoft.Extensions.Configuration;
+using NUnit.Framework;
+
+[TestFixture]
+[NonParallelizable]
+public class GooglePubSubTransportTests
+{
+    string? originalProjectId;
+
+    [SetUp]
+    public void SetProjectIdEnvironmentVariable()
+    {
+        originalProjectId = Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT");
+        Environment.SetEnvironmentVariable("GOOGLE_CLOUD_PROJECT", "default-project");
+    }
+
+    [TearDown]
+    public void RestoreProjectIdEnvironmentVariable() =>
+        Environment.SetEnvironmentVariable("GOOGLE_CLOUD_PROJECT", originalProjectId);
+
+    [Test]
+    public async Task Defaults_AreSetToExpectedValues() =>
+        AssertDefaults(await new GooglePubSubTransport().CreateSettings().ConfigureAwait(false));
+
+    [Test]
+    public async Task Constructor_NullOptions_UsesDefaults() =>
+        AssertDefaults(await new GooglePubSubTransport(null).CreateSettings().ConfigureAwait(false));
+
+    [Test]
+    public async Task Bind_SetsAllScalarProperties()
+    {
+        var options = new GooglePubSubTransportOptions();
+        ConfiguredValues().Bind(options);
+
+        var transport = new GooglePubSubTransport(options);
+
+        AssertConfiguredSettings(await transport.CreateSettings().ConfigureAwait(false));
+    }
+
+    [Test]
+    public async Task Get_BindsOptionsFromConfigurationSection()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["GooglePubSub:ProjectId"] = "my-project",
+            ["GooglePubSub:PublishDelay"] = "00:00:00.025"
+        });
+
+        var options = config.GetSection("GooglePubSub").Get<GooglePubSubTransportOptions>();
+        var transport = new GooglePubSubTransport(options);
+
+        var settings = await transport.CreateSettings().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(options, Is.Not.Null);
+            Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
+            Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+        });
+    }
+
+    [Test]
+    public async Task Bind_PartialConfig_LeavesUnsetPropertiesAtDefault()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["ProjectId"] = "my-project"
+        });
+        var options = new GooglePubSubTransportOptions();
+        config.Bind(options);
+
+        var transport = new GooglePubSubTransport(options);
+
+        AssertDefaults(await transport.CreateSettings().ConfigureAwait(false), expectedProjectId: "my-project");
+    }
+
+    [Test]
+    public async Task Bind_EmptyConfig_LeavesAllPropertiesAtDefault()
+    {
+        var options = new GooglePubSubTransportOptions();
+        BuildConfig([]).Bind(options);
+
+        AssertDefaults(await new GooglePubSubTransport(options).CreateSettings().ConfigureAwait(false));
+    }
+
+    [Test]
+    public async Task Constructor_LaterOptionsMutations_DoNotChangeCapturedSettings()
+    {
+        var options = new GooglePubSubTransportOptions();
+        ConfiguredValues().Bind(options);
+        var transport = new GooglePubSubTransport(options);
+
+        options.ProjectId = "another-project";
+        options.ServiceEndpoint = "localhost:8085";
+        options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
+        options.MaxOutstandingMessages = 10;
+        options.MaxOutstandingBytes = 1024;
+        options.PublishDelay = TimeSpan.FromSeconds(1);
+        options.ThrowOnMissingTopicWhenPublishing = false;
+
+        AssertConfiguredSettings(await transport.CreateSettings().ConfigureAwait(false));
+    }
+
+    [Test]
+    public async Task Constructor_LaterOptionsBinding_DoesNotChangeCapturedSettings()
+    {
+        var options = new GooglePubSubTransportOptions();
+        ConfiguredValues().Bind(options);
+        var transport = new GooglePubSubTransport(options);
+
+        BuildConfig(new Dictionary<string, string?>
+        {
+            ["ProjectId"] = "another-project",
+            ["ThrowOnMissingTopicWhenPublishing"] = "false",
+            ["ServiceEndpoint"] = "localhost:8085",
+            ["EmulatorDetection"] = "EmulatorOnly",
+            ["MaxOutstandingMessages"] = "10",
+            ["MaxOutstandingBytes"] = "1024",
+            ["PublishDelay"] = "00:00:01"
+        }).Bind(options);
+
+        Assert.That(options.ProjectId, Is.EqualTo("another-project"));
+        AssertConfiguredSettings(await transport.CreateSettings().ConfigureAwait(false));
+    }
+
+    [Test]
+    public async Task Constructor_SharedOptions_AreCapturedIndependently()
+    {
+        var options = new GooglePubSubTransportOptions();
+        var first = new GooglePubSubTransport(options);
+        ConfiguredValues().Bind(options);
+        var second = new GooglePubSubTransport(options);
+
+        options.ProjectId = "third-project";
+
+        AssertDefaults(await first.CreateSettings().ConfigureAwait(false));
+        AssertConfiguredSettings(await second.CreateSettings().ConfigureAwait(false));
+        Assert.That(first.Topology, Is.Not.SameAs(second.Topology));
+    }
+
+    [Test]
+    public async Task CreateSettings_UsesCapturedOptionsAndConfiguredProjectId()
+    {
+        var options = new GooglePubSubTransportOptions();
+        ConfiguredValues().Bind(options);
+        var transport = new GooglePubSubTransport(options);
+
+        options.ProjectId = "another-project";
+        options.ServiceEndpoint = "localhost:8085";
+        options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
+        options.MaxOutstandingMessages = 10;
+        options.MaxOutstandingBytes = 1024;
+        options.PublishDelay = TimeSpan.FromSeconds(1);
+        options.ThrowOnMissingTopicWhenPublishing = false;
+
+        var settings = await transport.CreateSettings().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
+            Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
+            Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
+            Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
+            Assert.That(settings.MaxOutstandingMessages, Is.EqualTo(50));
+            Assert.That(settings.MaxOutstandingBytes, Is.EqualTo(524_288));
+            Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+        });
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase(" ")]
+    public async Task CreateSettings_StoresDiscoveredProjectId(string? configuredProjectId)
+    {
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions
+        {
+            ProjectId = configuredProjectId
+        });
+        Environment.SetEnvironmentVariable("GOOGLE_CLOUD_PROJECT", "discovered-project");
+
+        var settings = await transport.CreateSettings().ConfigureAwait(false);
+
+        Assert.That(settings.ProjectId, Is.EqualTo("discovered-project"));
+    }
+
+    static void AssertDefaults(GooglePubSubTransportSettings settings, string expectedProjectId = "default-project") =>
+        Assert.Multiple(() =>
+        {
+            Assert.That(settings.ProjectId, Is.EqualTo(expectedProjectId));
+            Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.EmulatorOrProduction));
+            Assert.That(settings.ServiceEndpoint, Is.Null);
+            Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.False);
+            Assert.That(settings.MaxOutstandingMessages, Is.Null);
+            Assert.That(settings.MaxOutstandingBytes, Is.Null);
+            Assert.That(settings.PublishDelay, Is.Null);
+        });
+
+    static void AssertConfiguredSettings(GooglePubSubTransportSettings settings) =>
+        Assert.Multiple(() =>
+        {
+            Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
+            Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
+            Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
+            Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
+            Assert.That(settings.MaxOutstandingMessages, Is.EqualTo(50));
+            Assert.That(settings.MaxOutstandingBytes, Is.EqualTo(524_288));
+            Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+        });
+
+    static IConfiguration ConfiguredValues() => BuildConfig(new Dictionary<string, string?>
+    {
+        ["ProjectId"] = "my-project",
+        ["ThrowOnMissingTopicWhenPublishing"] = "true",
+        ["ServiceEndpoint"] = "pubsub.europe-west1.rep.googleapis.com",
+        ["EmulatorDetection"] = "ProductionOnly",
+        ["MaxOutstandingMessages"] = "50",
+        ["MaxOutstandingBytes"] = "524288",
+        ["PublishDelay"] = "00:00:00.025"
+    });
+
+    static IConfiguration BuildConfig(Dictionary<string, string?> values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+}

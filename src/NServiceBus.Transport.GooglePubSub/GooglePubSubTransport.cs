@@ -13,52 +13,38 @@ using NServiceBus.Transport;
 /// </summary>
 public class GooglePubSubTransport : TransportDefinition
 {
+    readonly GooglePubSubTransportOptions capturedOptions;
+
     /// <summary>
     /// Creates a new instance of the Google Pub/Sub transport.
     /// </summary>
-    /// <param name="projectId">
-    /// The Google Cloud project that hosts the Pub/Sub topics and subscriptions. When talking to
-    /// the local Pub/Sub emulator (via the PUBSUB_EMULATOR_HOST environment variable) any
-    /// non-empty value is accepted.
-    /// </param>
-    public GooglePubSubTransport(string projectId)
+    /// <param name="options">Settings to copy during construction. <c>null</c> uses the defaults.</param>
+    /// <remarks>Later changes to <paramref name="options"/> do not affect this transport.</remarks>
+    public GooglePubSubTransport(GooglePubSubTransportOptions? options = null)
         : base(
             defaultTransactionMode: TransportTransactionMode.ReceiveOnly,
             supportsDelayedDelivery: false,
             supportsPublishSubscribe: true,
             supportsTTBR: false)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
-
-        ProjectId = projectId;
+        options ??= new GooglePubSubTransportOptions();
+        capturedOptions = new GooglePubSubTransportOptions
+        {
+            ProjectId = options.ProjectId,
+            MaxOutstandingMessages = options.MaxOutstandingMessages,
+            MaxOutstandingBytes = options.MaxOutstandingBytes,
+            PublishDelay = options.PublishDelay,
+            ThrowOnMissingTopicWhenPublishing = options.ThrowOnMissingTopicWhenPublishing,
+            ServiceEndpoint = options.ServiceEndpoint,
+            EmulatorDetection = options.EmulatorDetection
+        };
     }
-
-    /// <summary>
-    /// The Google Cloud project that hosts the Pub/Sub topics and subscriptions.
-    /// </summary>
-    public string ProjectId { get; }
 
     /// <summary>
     /// Maps event types to Pub/Sub topics for publish/subscribe. Configure before the endpoint
     /// starts, e.g. <c>transport.Topology.PublishTo&lt;MyEvent&gt;("my-topic")</c>.
     /// </summary>
     public PubSubEventTopology Topology { get; } = new();
-
-    /// <summary>
-    /// Controls how outgoing messages are batched into Pub/Sub Publish RPCs: how many messages, how
-    /// many bytes, or how long to wait before flushing a partial batch. Null (the default) uses
-    /// <see cref="Google.Cloud.PubSub.V1.PublisherClient.DefaultBatchingSettings"/> - currently 100
-    /// messages / 1 MB / 10 ms, scoped per destination topic. Lowering the delay/count thresholds
-    /// trades throughput for lower per-message latency; raising them does the opposite.
-    /// </summary>
-    public BatchingSettings? PublishBatchingSettings { get; set; }
-
-    /// <summary>
-    /// Overrides the default transport behavior on message publishing and rethrows the underlying
-    /// exception if the destination topic doesn't exist, instead of logging a warning and skipping
-    /// the publish. Only applies to publishing events - sending to a missing queue always throws.
-    /// </summary>
-    public bool ThrowOnMissingTopicWhenPublishing { get; set; }
 
     /// <inheritdoc />
     public override async Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)
@@ -67,7 +53,8 @@ public class GooglePubSubTransport : TransportDefinition
         ArgumentNullException.ThrowIfNull(receivers);
         ArgumentNullException.ThrowIfNull(sendingAddresses);
 
-        var infrastructure = new GooglePubSubTransportInfrastructure(this, hostSettings, receivers, sendingAddresses);
+        var settings = await CreateSettings(cancellationToken).ConfigureAwait(false);
+        var infrastructure = new GooglePubSubTransportInfrastructure(settings, Topology, hostSettings, receivers, sendingAddresses);
         await infrastructure.InstallAsync(cancellationToken).ConfigureAwait(false);
         return infrastructure;
     }
@@ -78,4 +65,29 @@ public class GooglePubSubTransport : TransportDefinition
         TransportTransactionMode.None,
         TransportTransactionMode.ReceiveOnly
     ];
+
+    internal async Task<GooglePubSubTransportSettings> CreateSettings(CancellationToken cancellationToken = default) =>
+        new(capturedOptions, await ResolveProjectIdAsync(capturedOptions.ProjectId, cancellationToken).ConfigureAwait(false));
+
+    static async Task<string> ResolveProjectIdAsync(string? configured, CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured;
+        }
+
+        var fromEnv = Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT")
+                      ?? Environment.GetEnvironmentVariable("GCLOUD_PROJECT");
+        if (!string.IsNullOrWhiteSpace(fromEnv))
+        {
+            return fromEnv;
+        }
+
+        var platform = await Platform.InstanceAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+        return platform.ProjectId
+               ?? throw new Exception(
+                   "The Google Cloud project ID could not be determined. " +
+                   "Set GooglePubSubTransportOptions.ProjectId, the GOOGLE_CLOUD_PROJECT environment variable, " +
+                   "or run on GCE, GKE, Cloud Run, or App Engine.");
+    }
 }

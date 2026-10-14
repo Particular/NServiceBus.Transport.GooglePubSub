@@ -6,25 +6,30 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Google.Api.Gax;
-using Google.Cloud.PubSub.V1;
 using NServiceBus.Transport;
 
 sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 {
-    readonly GooglePubSubTransport transport;
     readonly HostSettings hostSettings;
+    readonly GooglePubSubTransportSettings settings;
     readonly string[] receiveAddresses;
     readonly string[] errorQueueAddresses;
     readonly string[] sendingAddresses;
+    readonly GooglePubSubMessageDispatcher dispatcher;
+    readonly PubSubClientFactory factory;
 
-    public GooglePubSubTransportInfrastructure(GooglePubSubTransport transport, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
+    public GooglePubSubTransportInfrastructure(GooglePubSubTransportSettings settings, PubSubEventTopology topology, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
     {
-        this.transport = transport;
+        this.settings = settings;
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
-        Dispatcher = new GooglePubSubMessageDispatcher(transport.ProjectId, transport.Topology, transport.PublishBatchingSettings, transport.ThrowOnMissingTopicWhenPublishing);
+        factory = new PubSubClientFactory(
+            settings,
+            hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
+
+        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory);
+        Dispatcher = dispatcher;
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
         foreach (var receiveSetting in receiverSettings)
@@ -33,11 +38,12 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             receiverMap[receiveSetting.Id] = new GooglePubSubMessageReceiver(
                 receiveSetting.Id,
                 receiveAddress,
-                transport.ProjectId,
+                settings,
                 hostSettings.CriticalErrorAction,
                 receiveSetting.UsePublishSubscribe,
-                transport.Topology,
-                hostSettings.SetupInfrastructure);
+                topology,
+                hostSettings.SetupInfrastructure,
+                factory);
         }
 
         Receivers = receiverMap;
@@ -57,28 +63,21 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
             return;
         }
 
-        var publisherAdmin = await new PublisherServiceApiClientBuilder
-        {
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
-
-        var subscriberAdmin = await new SubscriberServiceApiClientBuilder
-        {
-            EmulatorDetection = EmulatorDetection.EmulatorOrProduction
-        }.BuildAsync(cancellationToken).ConfigureAwait(false);
+        var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
         // This endpoint's own input queue(s): topic + subscription (topic id == subscription id for queues).
         foreach (var address in receiveAddresses)
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, transport.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
         }
 
         // The error queue(s): topic + subscription, so failed messages aren't silently dropped.
         foreach (var address in errorQueueAddresses)
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, transport.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
         }
 
         // Destinations this endpoint sends to but doesn't own: only the topic.
@@ -86,12 +85,19 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // This is to avoid a send erroring, but the message will still get lost if there is no subscription on the other end.
         foreach (var address in sendingAddresses.Except(receiveAddresses, StringComparer.Ordinal))
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, transport.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    public override async Task Shutdown(CancellationToken cancellationToken = default) =>
-        await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
+    public override async Task Shutdown(CancellationToken cancellationToken = default)
+    {
+        var tasks = Receivers.Values
+            .Select(r => r.StopReceive(cancellationToken))
+            .Append(dispatcher.ShutdownAsync(cancellationToken));
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc />
     public override string ToTransportAddress(QueueAddress address)
