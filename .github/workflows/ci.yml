@@ -11,10 +11,16 @@ env:
 defaults:
   run:
     shell: pwsh
+permissions:
+  contents: read
+  id-token: write
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      GOOGLE_CLOUD_PROJECT: ${{ vars.GOOGLE_CLOUD_PROJECT }}
+      PUBSUB_TEST_PREFIX: r${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.name }}-
     strategy:
       matrix:
         include:
@@ -24,10 +30,23 @@ jobs:
             name: Linux
       fail-fast: false
     steps:
+      - name: Check for secrets
+        env:
+          SECRETS_AVAILABLE: ${{ secrets.SECRETS_AVAILABLE }}
+        run: |
+          exit $(If ($env:SECRETS_AVAILABLE -eq 'true') { 0 } Else { 1 })
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: 'Set up Cloud SDK'
+        uses: 'google-github-actions/setup-gcloud@v3'
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6.0.0
         with:
@@ -43,3 +62,6 @@ jobs:
           retention-days: 7
       - name: Run tests
         uses: Particular/run-tests-action@v1.9.0
+      - name: Clean up Pub/Sub resources
+        if: always() && steps.auth.outcome == 'success'
+        run: ./scripts/Remove-PubSubResources.ps1 -Project $env:GOOGLE_CLOUD_PROJECT -Prefix $env:PUBSUB_TEST_PREFIX

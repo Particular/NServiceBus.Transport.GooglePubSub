@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
+using NServiceBus;
 using NServiceBus.Transport;
 using NServiceBus.TransportTests;
 using Transport.GooglePubSub;
@@ -9,6 +10,13 @@ public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportI
 {
     public static readonly string ProjectId = Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT");
     public static readonly string Credentials = Environment.GetEnvironmentVariable("GOOGLE_APPLICATION_CREDENTIALS");
+    public static readonly string Prefix = Environment.GetEnvironmentVariable("PUBSUB_TEST_PREFIX") ?? "";
+
+    public string GetInputQueueName(string testName, TransportTransactionMode transactionMode) =>
+        $"{Prefix}{testName}{transactionMode}";
+
+    public string GetErrorQueueName(string testName, TransportTransactionMode transactionMode) =>
+        $"{Prefix}{testName}{transactionMode}.error";
 
     public TransportDefinition CreateTransportDefinition()
     {
