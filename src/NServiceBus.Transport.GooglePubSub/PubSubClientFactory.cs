@@ -209,7 +209,7 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
         return builder.BuildAsync(cancellationToken);
     }
 
-    // GAX needs the service provider on its adapter to route Grpc.Net.Client logs through NServiceBus logging.
+    // GAX needs the service provider on its adapter to route Grpc.Net.Client logs to the host. See docs/logging.md.
     void EnsureGrpcChannelLogging<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
     {
         if (builder.GrpcAdapter is not null || HasRegisteredGrpcTransportAdapter())
