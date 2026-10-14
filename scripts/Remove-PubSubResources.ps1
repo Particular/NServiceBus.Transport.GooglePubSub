@@ -23,6 +23,6 @@ if ($All -and -not $WhatIfPreference) {
 }
 
 if ($PSCmdlet.ShouldProcess($Project, "Delete $($subs.Count) subscriptions and $($topics.Count) topics")) {
-    $subs   | ForEach-Object -Parallel { & $using:gcloud pubsub subscriptions delete $_ --project=$using:Project --quiet } -ThrottleLimit 10
-    $topics | ForEach-Object -Parallel { & $using:gcloud pubsub topics delete $_ --project=$using:Project --quiet } -ThrottleLimit 10
+    foreach ($sub in $subs) { & $gcloud pubsub subscriptions delete $sub --project=$Project --quiet }
+    foreach ($topic in $topics) { & $gcloud pubsub topics delete $topic --project=$Project --quiet }
 }
