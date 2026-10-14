@@ -22,6 +22,6 @@ Set the `Grpc.Net.Client` category to `Warning` to suppress these informational 
 
 The shared transport tests in `NServiceBus.TransportTests.Sources` create `HostSettings` without a service provider and capture log entries through `LogManager.UseFactory`. The transport therefore logs to `NullLoggerFactory` during these tests, and the test logger factory never receives its entries.
 
-As a result, the assertion in `When_on_error_throws` that the transport logs nothing above `Info` always passes for this transport. It is a false positive: it does not detect transport warnings or errors. This is accepted. Cover transport log output with unit tests in `NServiceBus.Transport.GooglePubSub.Tests` instead.
+As a result, the assertion in `When_on_error_throws` that the transport logs nothing above `Info` always passes for this transport. It is a false positive: it does not detect transport warnings or errors. This is accepted.
 
 The false positive goes away once [Particular/NServiceBus#7038](https://github.com/Particular/NServiceBus/issues/7038), which obsoletes `NServiceBus.Logging` in favor of `Microsoft.Extensions.Logging`, is done and released. When this repository references a `NServiceBus.TransportTests.Sources` version that includes it, the shared tests see transport log output and this section no longer applies.
