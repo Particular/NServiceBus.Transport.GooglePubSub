@@ -54,6 +54,44 @@ The capture boundary applies only to `GooglePubSubTransportOptions`. Configure t
 
 See Microsoft's [options pattern guidance](https://learn.microsoft.com/en-us/dotnet/core/extensions/options) and [guidance for library authors](https://learn.microsoft.com/en-us/dotnet/core/extensions/options-library-authors) for binding and DI registration.
 
+## Connection model
+
+A service endpoint is a network address (host:port) that a gRPC client connects to, for example `pubsub.googleapis.com:443`, or a regional one like `us-central1-pubsub.googleapis.com:443`.
+
+| Concept | What it actually is | Where it lives in this transport |
+|---|---|---|
+| **Service endpoint** | The network address to connect to | `ServiceEndpoint` → `ClientBuilderBase.Endpoint`, applied in `PubSubClientFactory.ApplyCommonTransportSettings` |
+| **Credentials** | How the channel authenticates to that endpoint | Resolved by GAX; see [Credentials and client customization](#credentials-and-client-customization) below |
+| **gRPC adapter** | Which underlying gRPC implementation builds the connection | `builder.GrpcAdapter`; see [Credentials and client customization](#credentials-and-client-customization) below |
+| **Channel** | The live network connection(s) to the service endpoint, built by the chosen adapter using those credentials. Multiplexes many concurrent RPC calls | `ChannelBase` / `Grpc.Net.Client.GrpcChannel`; tracked via `builder.LastCreatedChannel` and `PubSubClientFactory.ownedAdminChannels` for the clients this factory owns |
+| **Client** | The generated, strongly-typed API surface that issues RPCs over a channel | `PublisherServiceApiClient` / `SubscriberServiceApiClient` (topic/subscription **administration**); `PublisherClient` / `SubscriberClient` (actual **publish/receive**) |
+| **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection` (default `EmulatorOrProduction`, checks `PUBSUB_EMULATOR_HOST`) |
+
+A `ClientBuilderBase<TClient>` is what ties these inputs together. Given a service endpoint, a gRPC adapter, credentials, and the emulator-detection policy, building it produces both a channel (the live connection) and a client (the typed wrapper bound to that channel):
+
+```mermaid
+flowchart LR
+    SE["Service endpoint<br/>(host:port)"]
+    ED["Emulator detection"]
+    AD["gRPC adapter<br/>(GrpcNetClientAdapter by default)"]
+    CR["Credentials<br/>(DI or Application Default Credentials)"]
+
+    SE --> B
+    ED --> B
+    AD --> B
+    CR --> B
+
+    B["ClientBuilderBase&lt;TClient&gt;.BuildAsync()<br/>(PublisherClientBuilder, SubscriberClientBuilder,<br/>PublisherServiceApiClientBuilder, SubscriberServiceApiClientBuilder)"]
+
+    B --> CH["gRPC channel<br/>(owned, or pooled and shared process-wide)"]
+    CH --> CL["Client"]
+
+    CL --> ADM["Administration clients<br/>PublisherServiceApiClient<br/>SubscriberServiceApiClient<br/>(create/delete topics and subscriptions)"]
+    CL --> DATA["Data-plane clients<br/>PublisherClient<br/>SubscriberClient<br/>(publish and receive messages)"]
+```
+
+Two clients exist per direction because Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (actually publishing or receiving messages). All four go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
+
 ## Credentials and client customization
 
 The transport constructs its own Google Cloud clients. It does not use pre-built clients registered in DI.
