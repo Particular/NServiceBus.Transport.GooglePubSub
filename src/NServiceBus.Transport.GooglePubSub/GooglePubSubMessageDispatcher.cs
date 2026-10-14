@@ -8,13 +8,11 @@ using System.Threading.Tasks;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Grpc.Core;
-using NServiceBus.Logging;
+using Microsoft.Extensions.Logging;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory) : IMessageDispatcher
+sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
 {
-    static readonly ILog Log = LogManager.GetLogger<GooglePubSubMessageDispatcher>();
-
     // PublisherClient owns batching and must remain long-lived. Lazy<Task> prevents duplicate creation per destination.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
 
@@ -33,13 +31,13 @@ sealed class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings setting
     {
         var shutdowns = publishers.Values
             .Where(lazy => lazy.IsValueCreated)
-            .Select(lazy => ShutdownPublisherAsync(lazy.Value, cancellationToken));
+            .Select(lazy => ShutdownPublisherAsync(lazy.Value, logger, cancellationToken));
 
         await Task.WhenAll(shutdowns).ConfigureAwait(false);
         publishers.Clear();
     }
 
-    static async Task ShutdownPublisherAsync(Task<PublisherClient> publisherTask, CancellationToken cancellationToken)
+    static async Task ShutdownPublisherAsync(Task<PublisherClient> publisherTask, ILogger logger, CancellationToken cancellationToken)
     {
         try
         {
@@ -48,7 +46,7 @@ sealed class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings setting
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            Log.Warn("Error shutting down a PublisherClient during transport shutdown.", ex);
+            LogPublisherShutdownFailed(logger, ex);
         }
     }
 
@@ -80,7 +78,7 @@ sealed class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings setting
                 throw;
             }
 
-            Log.Warn($"Skipping publish of message type '{operation.MessageType.FullName}' to topic '{topicId}' because the topic does not exist.", ex);
+            LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
         }
     }
 
@@ -118,4 +116,10 @@ sealed class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings setting
         var topicName = TopicName.FromProjectTopic(settings.ProjectId, destination);
         return factory.CreatePublisherClientAsync(topicName, cancellationToken);
     }
+
+    [LoggerMessage(LogLevel.Warning, "Error shutting down a PublisherClient during transport shutdown.")]
+    static partial void LogPublisherShutdownFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(LogLevel.Warning, "Skipping publish of message type '{MessageType}' to topic '{TopicId}' because the topic does not exist.")]
+    static partial void LogPublishSkippedMissingTopic(ILogger logger, Exception exception, string? messageType, string topicId);
 }
