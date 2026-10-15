@@ -7,7 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Cloud.PubSub.V1;
-using NServiceBus.Extensibility;
+using Microsoft.Extensions.Logging;
 using NServiceBus.Transport;
 
 sealed class GooglePubSubMessageReceiver : IMessageReceiver
@@ -15,10 +15,11 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly GooglePubSubTransportSettings settings;
     readonly Action<string, Exception, CancellationToken> criticalErrorAction;
     readonly PubSubClientFactory factory;
+    readonly ILogger logger;
 
     // In-memory failure counting for now, same approach as the SQL Server/PostgreSQL and MSMQ transports
     // TODO look at alternatives ((delivery_attempt + dead-letter topic)) as it's imprecise when scaled out across instances.
-    readonly ConcurrentDictionary<string, int> processingFailures = new(StringComparer.Ordinal);
+    readonly RetryStateTracker retryState = new();
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
     // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
@@ -27,7 +28,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     // concrete event subscribed to directly and also via Topology.SubscribeTo<TBase, TConcrete>()),
     // so SubscribeAll's parallel Subscribe calls can race to start a pump for the same subscription
     // id - GetOrAdd makes only one of them actually build and start it.
-    readonly ConcurrentDictionary<string, Lazy<Task<SubscriberClient>>> subscriberClients = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<string, Lazy<Task<SubscriptionPump>>> pumps = new(StringComparer.Ordinal);
 
     // SubscribeAll (triggered by the pipeline's auto-subscribe step) can run before StartReceive is
     // called by the host - subscriptions requested at that point are recorded here and only start
@@ -37,16 +38,17 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly ConcurrentBag<string> pendingSubscriptionIds = [];
     volatile bool started;
 
-    OnMessage? onMessage;
-    OnError? onError;
+    PushRuntimeSettings? limitations;
+    MessageProcessor? processor;
 
-    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory)
+    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger)
     {
         Id = id;
         ReceiveAddress = receiveAddress;
         this.settings = settings;
         this.criticalErrorAction = criticalErrorAction;
         this.factory = factory;
+        this.logger = logger;
         Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
@@ -58,8 +60,8 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
     {
-        this.onMessage = onMessage;
-        this.onError = onError;
+        this.limitations = limitations;
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, retryState);
         return Task.CompletedTask;
     }
 
@@ -93,86 +95,38 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     /// </summary>
     internal async Task StopSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
     {
-        if (subscriberClients.TryRemove(subscriptionId, out var pump))
+        if (pumps.TryRemove(subscriptionId, out var lazyPump))
         {
-            var subscriberClient = await pump.Value.ConfigureAwait(false);
-
-            await subscriberClient.StopAsync(new SubscriberClient.ShutdownOptions
-            {
-                Timeout = TimeSpan.FromSeconds(15)
-            }, cancellationToken).ConfigureAwait(false);
+            var pump = await lazyPump.Value.ConfigureAwait(false);
+            await pump.Stop(cancellationToken).ConfigureAwait(false);
         }
     }
 
     Task StartPump(string subscriptionId, CancellationToken cancellationToken) =>
-        subscriberClients.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriberClient>>(() => BuildAndStartPump(subscriptionId, cancellationToken))).Value;
+        pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, cancellationToken))).Value;
 
-    async Task<SubscriberClient> BuildAndStartPump(string subscriptionId, CancellationToken cancellationToken)
+    async Task<SubscriptionPump> BuildAndStartPump(string subscriptionId, CancellationToken cancellationToken)
     {
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
+        var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        var subscriberClient = await factory.CreateSubscriberClientAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+        var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger);
+        pump.Start();
 
-        // StartAsync's returned task only completes once the client is stopped (via StopReceive/
-        // StopSubscriptionPump); intentionally not awaited here, this method's job is just to get
-        // the pump running.
-        _ = subscriberClient.StartAsync(HandleMessage);
-
-        return subscriberClient;
-    }
-
-    async Task<SubscriberClient.Reply> HandleMessage(PubsubMessage message, CancellationToken cancellationToken)
-    {
-        var headers = new Dictionary<string, string>(message.Attributes);
-        var body = message.Data.Memory;
-        var transportTransaction = new TransportTransaction();
-        var context = new ContextBag();
-
-        var messageContext = new MessageContext(message.MessageId, headers, body, transportTransaction, ReceiveAddress, context);
-
-        try
-        {
-            await onMessage!(messageContext, cancellationToken).ConfigureAwait(false);
-            processingFailures.TryRemove(message.MessageId, out _);
-            return SubscriberClient.Reply.Ack;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            var failureCount = processingFailures.AddOrUpdate(message.MessageId, 1, (_, count) => count + 1);
-
-            var errorContext = new ErrorContext(exception, headers, message.MessageId, body, transportTransaction, failureCount, ReceiveAddress, context);
-
-            ErrorHandleResult result;
-            try
-            {
-                result = await onError!(errorContext, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
-            {
-                criticalErrorAction($"Failed to execute recoverability policy for message with native ID: `{message.MessageId}`", ex, cancellationToken);
-                return SubscriberClient.Reply.Nack;
-            }
-
-            if (result == ErrorHandleResult.Handled)
-            {
-                processingFailures.TryRemove(message.MessageId, out _);
-                return SubscriberClient.Reply.Ack;
-            }
-
-            return SubscriberClient.Reply.Nack;
-        }
+        return pump;
     }
 
     public async Task StopReceive(CancellationToken cancellationToken = default)
     {
-        await Task.WhenAll(subscriberClients.Keys.ToArray().Select(id => StopSubscriptionPump(id, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(pumps.Keys.ToArray().Select(id => StopSubscriptionPump(id, cancellationToken))).ConfigureAwait(false);
         started = false;
     }
 
     public async Task ChangeConcurrency(PushRuntimeSettings limitations, CancellationToken cancellationToken = default)
     {
-        var subscriptionIds = subscriberClients.Keys.ToArray();
+        var subscriptionIds = pumps.Keys.ToArray();
         await StopReceive(cancellationToken).ConfigureAwait(false);
+        this.limitations = limitations;
         started = true;
         await Task.WhenAll(subscriptionIds.Select(id => StartPump(id, cancellationToken))).ConfigureAwait(false);
     }

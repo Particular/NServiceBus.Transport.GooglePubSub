@@ -179,17 +179,6 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
         return BuildAsync(builder, cancellationToken);
     }
 
-    public Task<SubscriberClient> CreateSubscriberClientAsync(SubscriptionName subscriptionName, CancellationToken cancellationToken = default)
-    {
-        var builder = new SubscriberClientBuilder
-        {
-            EmulatorDetection = settings.EmulatorDetection
-        };
-        ApplyCommonTransportSettings(builder);
-        builder.SubscriptionName = subscriptionName;
-        return BuildAsync(builder, cancellationToken);
-    }
-
     void ApplyCommonTransportSettings<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
     {
         if (settings.ServiceEndpoint is not null)

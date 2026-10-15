@@ -1,0 +1,301 @@
+namespace Transport.GooglePubSub;
+
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Google.Api.Gax.Grpc;
+using Google.Cloud.PubSub.V1;
+using Grpc.Core;
+using Microsoft.Extensions.Logging;
+
+/// <summary>
+/// Pulls messages from one subscription and completes each one with Acknowledge or ModifyAckDeadline.
+/// </summary>
+sealed partial class SubscriptionPump
+{
+    // Subscriptions can have an ack deadline as short as 10 s, so every message still in flight
+    // at a tick is extended, starting with the first tick after it arrives.
+    static readonly TimeSpan LeaseRenewalInterval = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan LeaseRenewalMargin = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromMinutes(60);
+    static readonly TimeSpan MaxPullBackoff = TimeSpan.FromSeconds(30);
+    const int LeaseExtensionSeconds = 60;
+    const int MaxAckIdsPerRequest = 1000;
+
+    readonly SubscriberServiceApiClient client;
+    readonly SubscriptionName subscriptionName;
+    readonly int maxConcurrency;
+    readonly MessageProcessor processor;
+    readonly ILogger logger;
+    readonly SemaphoreSlim concurrencyLimiter;
+    readonly SemaphoreSlim ackDeadlineLock = new(1, 1);
+    readonly ConcurrentDictionary<string, Lease> leases = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<long, Task> processingTasks = new();
+    readonly CancellationTokenSource pullCancellation = new();
+    readonly CancellationTokenSource processingCancellation = new();
+    readonly CancellationTokenSource leaseRenewalCancellation = new();
+    Task? pullLoop;
+    Task? leaseRenewalLoop;
+    long processingTaskSequence;
+
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, MessageProcessor processor, ILogger logger)
+    {
+        this.client = client;
+        this.subscriptionName = subscriptionName;
+        this.maxConcurrency = maxConcurrency;
+        this.processor = processor;
+        this.logger = logger;
+        concurrencyLimiter = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+    }
+
+    public void Start()
+    {
+        pullLoop = Task.Run(() => PullMessages(pullCancellation.Token), CancellationToken.None);
+        leaseRenewalLoop = Task.Run(() => RenewLeases(leaseRenewalCancellation.Token), CancellationToken.None);
+    }
+
+    public async Task Stop(CancellationToken cancellationToken = default)
+    {
+        await pullCancellation.CancelAsync().ConfigureAwait(false);
+        if (pullLoop is not null)
+        {
+            await pullLoop.ConfigureAwait(false);
+        }
+
+        using (cancellationToken.Register(() => processingCancellation.Cancel()))
+        {
+            await Task.WhenAll(processingTasks.Values).ConfigureAwait(false);
+        }
+
+        await leaseRenewalCancellation.CancelAsync().ConfigureAwait(false);
+        if (leaseRenewalLoop is not null)
+        {
+            await leaseRenewalLoop.ConfigureAwait(false);
+        }
+
+        pullCancellation.Dispose();
+        processingCancellation.Dispose();
+        leaseRenewalCancellation.Dispose();
+        concurrencyLimiter.Dispose();
+        ackDeadlineLock.Dispose();
+    }
+
+    async Task PullMessages(CancellationToken cancellationToken)
+    {
+        var backoff = TimeSpan.Zero;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await PullOnce(cancellationToken).ConfigureAwait(false);
+                backoff = TimeSpan.Zero;
+            }
+            catch (Exception ex) when (IsCancellation(ex, cancellationToken))
+            {
+                return;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxPullBackoff.Ticks));
+                LogPullFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
+
+                try
+                {
+                    await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    // Pull uses the default call settings. A short client-side deadline can cancel a Pull after the
+    // service has handed it a message, which then stays invisible until its ack deadline expires.
+    async Task PullOnce(CancellationToken cancellationToken)
+    {
+        await concurrencyLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        var reservedSlots = 1;
+        while (reservedSlots < maxConcurrency && concurrencyLimiter.Wait(0, cancellationToken))
+        {
+            reservedSlots++;
+        }
+
+        var startedSlots = 0;
+        try
+        {
+            var request = new PullRequest
+            {
+                SubscriptionAsSubscriptionName = subscriptionName,
+                MaxMessages = reservedSlots
+            };
+            var response = await client.PullAsync(request, CallSettings.FromCancellationToken(cancellationToken)).ConfigureAwait(false);
+
+            foreach (var receivedMessage in response.ReceivedMessages)
+            {
+                StartProcessing(receivedMessage);
+                startedSlots++;
+            }
+        }
+        finally
+        {
+            if (reservedSlots > startedSlots)
+            {
+                concurrencyLimiter.Release(reservedSlots - startedSlots);
+            }
+        }
+    }
+
+    void StartProcessing(ReceivedMessage receivedMessage)
+    {
+        leases[receivedMessage.AckId] = new Lease(DateTimeOffset.UtcNow);
+
+        var processingTaskId = Interlocked.Increment(ref processingTaskSequence);
+        var processingTask = Task.Run(() => ProcessMessage(receivedMessage, processingCancellation.Token), CancellationToken.None);
+        processingTasks.TryAdd(processingTaskId, processingTask);
+        _ = processingTask.ContinueWith(
+            _ => processingTasks.TryRemove(processingTaskId, out Task? _),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    async Task ProcessMessage(ReceivedMessage receivedMessage, CancellationToken cancellationToken)
+    {
+        try
+        {
+            ProcessingOutcome outcome;
+            try
+            {
+                outcome = await processor.Process(subscriptionName.SubscriptionId, receivedMessage.Message, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsCancellation(ex, cancellationToken))
+            {
+                outcome = ProcessingOutcome.Nack;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogProcessingFailed(logger, ex, receivedMessage.Message.MessageId, subscriptionName.SubscriptionId);
+                outcome = ProcessingOutcome.Nack;
+            }
+
+            // Completion must still reach the service when the pump is stopping.
+            await Complete(receivedMessage.AckId, outcome, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            leases.TryRemove(receivedMessage.AckId, out _);
+            concurrencyLimiter.Release();
+        }
+    }
+
+    async Task Complete(string ackId, ProcessingOutcome outcome, CancellationToken cancellationToken)
+    {
+        leases.TryRemove(ackId, out _);
+
+        try
+        {
+            if (outcome.Result == ProcessingResult.Ack)
+            {
+                await client.AcknowledgeAsync(subscriptionName, [ackId], cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            // A renewal batch that is already running could otherwise overwrite this deadline after it is set.
+            await ackDeadlineLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await client.ModifyAckDeadlineAsync(subscriptionName, [ackId], outcome.AckDeadlineSeconds, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                ackDeadlineLock.Release();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogCompletionFailed(logger, ex, outcome.Result, outcome.AckDeadlineSeconds, subscriptionName.SubscriptionId);
+        }
+    }
+
+    async Task RenewLeases(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(LeaseRenewalInterval);
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                await ackDeadlineLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await RenewDueLeases(cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    ackDeadlineLock.Release();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    async Task RenewDueLeases(CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var dueAckIds = leases
+            .Where(entry => entry.Value.RenewAt <= now && now - entry.Value.ReceivedAt < MaxLeaseDuration)
+            .Select(entry => entry.Key)
+            .ToList();
+
+        foreach (var batch in dueAckIds.Chunk(MaxAckIdsPerRequest))
+        {
+            try
+            {
+                await client.ModifyAckDeadlineAsync(subscriptionName, batch, LeaseExtensionSeconds, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                LogLeaseRenewalFailed(logger, ex, batch.Length, subscriptionName.SubscriptionId);
+                continue;
+            }
+
+            foreach (var ackId in batch)
+            {
+                if (leases.TryGetValue(ackId, out var lease))
+                {
+                    lease.RenewAt = now + LeaseRenewalMargin;
+                }
+            }
+        }
+    }
+
+    static bool IsCancellation(Exception exception, CancellationToken cancellationToken) =>
+        cancellationToken.IsCancellationRequested && exception is OperationCanceledException or RpcException { StatusCode: StatusCode.Cancelled };
+
+    sealed class Lease(DateTimeOffset receivedAt)
+    {
+        public DateTimeOffset ReceivedAt { get; } = receivedAt;
+
+        public DateTimeOffset RenewAt { get; set; } = receivedAt;
+    }
+
+    [LoggerMessage(LogLevel.Warning, "Pulling from subscription '{SubscriptionId}' failed. Retrying in {Backoff}.")]
+    static partial void LogPullFailed(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
+
+    [LoggerMessage(LogLevel.Error, "Processing message '{MessageId}' from subscription '{SubscriptionId}' failed unexpectedly. The message will be redelivered.")]
+    static partial void LogProcessingFailed(ILogger logger, Exception exception, string messageId, string subscriptionId);
+
+    [LoggerMessage(LogLevel.Warning, "Completing a message with {Result} (ack deadline {AckDeadlineSeconds} s) on subscription '{SubscriptionId}' failed. The message will be redelivered when its current ack deadline expires.")]
+    static partial void LogCompletionFailed(ILogger logger, Exception exception, ProcessingResult result, int ackDeadlineSeconds, string subscriptionId);
+
+    [LoggerMessage(LogLevel.Warning, "Extending the ack deadline of {Count} in-flight messages on subscription '{SubscriptionId}' failed. They may be redelivered while still being processed.")]
+    static partial void LogLeaseRenewalFailed(ILogger logger, Exception exception, int count, string subscriptionId);
+}
