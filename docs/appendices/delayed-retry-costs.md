@@ -1,8 +1,8 @@
 # Delayed retry allocation and cost measurements
 
-No-copy retries avoid publishing the message body again, but still receive the full body on redelivery. Publisher batching affects the number of RPCs saved.
+[No-copy retries](../decisions/2026-10-15-delayed-retries-ack-deadline.md) avoid publishing the message body again, but still receive the full body on redelivery. Publisher batching affects the number of RPCs saved.
 
-This appendix supports the [delayed retries decision](../decisions/2026-10-15-delayed-retries-ack-deadline.md). Measurements were taken against real Google Cloud Pub/Sub on October 15, 2026, not the emulator. The experiment's temporary topic and subscription were deleted after the run.
+Measurements were taken against real Google Cloud Pub/Sub on October 15, 2026.
 
 ## Method
 
@@ -33,11 +33,11 @@ The experiment checked that no-copy redeliveries preserved their Pub/Sub message
 
 `GC.GetTotalAllocatedBytes(true)` measured process-wide managed allocations separately for scheduling and for receipt with final acknowledgment. This includes instrumentation and background SDK activity. It does not measure retained memory or process memory usage.
 
-Common NServiceBus recoverability work and the transport's no-copy retry-state bookkeeping were excluded. These small-sample results are indicative, not a full-endpoint benchmark or a guarantee for another runtime.
+Common NServiceBus recoverability work and the transport's no-copy retry-state bookkeeping were excluded. The small sample and background SDK activity limit the precision of allocation comparisons.
 
 ### Network measurement
 
-A gRPC interceptor counted actual RPC attempts and calculated protobuf request and response sizes. GAX retries, if any, count as separate attempts. Application method calls were not used as a proxy for RPC counts.
+A gRPC interceptor counted RPC attempts and calculated protobuf request and response sizes. GAX retries, if any, count as separate attempts.
 
 These sizes exclude HTTP/2 framing, TLS, TCP, and connection establishment. They are not packet-capture results or billable-byte measurements.
 
