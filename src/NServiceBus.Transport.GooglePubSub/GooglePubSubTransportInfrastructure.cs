@@ -91,11 +91,13 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
     public override async Task Shutdown(CancellationToken cancellationToken = default)
     {
-        var tasks = Receivers.Values
-            .Select(r => r.StopReceive(cancellationToken))
-            .Append(dispatcher.ShutdownAsync(cancellationToken));
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        // Receivers must finish draining in-flight message processing - which may still call
+        // Dispatch - before the dispatcher shuts its publishers down. Running these concurrently
+        // would let PublisherClient.ShutdownAsync race an in-flight PublishAsync call on the same
+        // client, which throws InvalidOperationException("Publisher already shutdown, cannot use")
+        // instead of letting that message's dispatch complete.
+        await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
         await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
     }
 
