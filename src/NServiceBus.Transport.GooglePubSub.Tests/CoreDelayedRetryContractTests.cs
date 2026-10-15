@@ -12,7 +12,9 @@ using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Extensibility;
+using NServiceBus.Features;
 using NServiceBus.Unicast.Messages;
 using NUnit.Framework;
 
@@ -59,6 +61,7 @@ public class CoreDelayedRetryContractTests
         configuration.AssemblyScanner().Disable = true;
         configuration.AddHandler<FailingHandler>();
         configuration.AddHandler<DelayedSendHandler>();
+        configuration.EnableFeature<TestSatelliteFeature>();
         configuration.SendFailedMessagesTo("error");
 
         var recoverability = configuration.Recoverability();
@@ -160,6 +163,37 @@ public class CoreDelayedRetryContractTests
         });
     }
 
+    [Test]
+    public async Task SatelliteDelayedRetries_RedeliverWithoutPublishingACopy()
+    {
+        var message = Message<FailingMessage>();
+        var satellite = transport.SatelliteReceiver;
+
+        var first = await satellite.Deliver(message).ConfigureAwait(false);
+        var firstDispatches = transport.DispatchedOperations.Count;
+        var second = await satellite.Deliver(message).ConfigureAwait(false);
+        var secondDispatches = transport.DispatchedOperations.Count;
+        var third = await satellite.Deliver(message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.EqualTo(ProcessingOutcome.RedeliverAfter(5)));
+            Assert.That(second, Is.EqualTo(ProcessingOutcome.RedeliverAfter(10)));
+            Assert.That(firstDispatches + secondDispatches, Is.Zero);
+            Assert.That(third, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(transport.DispatchedOperations.Single().Destination, Is.EqualTo("error"));
+            Assert.That(transport.DispatchedOperations.Single().Message.Headers, Does.ContainKey(Headers.DelayedRetriesTimestamp));
+        });
+    }
+
+    sealed class TestSatelliteFeature : Feature
+    {
+        protected override void Setup(FeatureConfigurationContext context) =>
+            context.AddSatelliteReceiver("retry-satellite", new QueueAddress("satellite-input"), PushRuntimeSettings.Default,
+                (config, error) => DefaultRecoverabilityPolicy.Invoke(config, error),
+                (_, _, _) => throw new InvalidOperationException("Simulated satellite failure"));
+    }
+
     static PubsubMessage Message<T>() => new()
     {
         MessageId = Guid.NewGuid().ToString(),
@@ -218,12 +252,16 @@ public class CoreDelayedRetryContractTests
 
         public FakeReceiver Receiver { get; private set; } = null!;
 
+        public FakeReceiver SatelliteReceiver { get; private set; } = null!;
+
         public ConcurrentQueue<UnicastTransportOperation> DispatchedOperations { get; } = new();
 
         public override Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)
         {
-            Receiver = new FakeReceiver(receivers[0].Id, receivers[0].ReceiveAddress.BaseAddress, hostSettings.CriticalErrorAction);
-            return Task.FromResult<TransportInfrastructure>(new FakeInfrastructure(Receiver, DispatchedOperations));
+            var fakeReceivers = receivers.Select(r => new FakeReceiver(r.Id, r.ReceiveAddress.BaseAddress, hostSettings.CriticalErrorAction)).ToArray();
+            Receiver = fakeReceivers.Single(r => r.ReceiveAddress == "DelayedRetryContract");
+            SatelliteReceiver = fakeReceivers.Single(r => r.ReceiveAddress == "satellite-input");
+            return Task.FromResult<TransportInfrastructure>(new FakeInfrastructure(fakeReceivers, DispatchedOperations));
         }
 
         public override IReadOnlyCollection<TransportTransactionMode> GetSupportedTransactionModes() => [TransportTransactionMode.ReceiveOnly];
@@ -231,10 +269,10 @@ public class CoreDelayedRetryContractTests
 
     sealed class FakeInfrastructure : TransportInfrastructure
     {
-        public FakeInfrastructure(FakeReceiver receiver, ConcurrentQueue<UnicastTransportOperation> dispatchedOperations)
+        public FakeInfrastructure(FakeReceiver[] receivers, ConcurrentQueue<UnicastTransportOperation> dispatchedOperations)
         {
             Dispatcher = new FakeDispatcher(dispatchedOperations);
-            Receivers = new Dictionary<string, IMessageReceiver> { [receiver.Id] = receiver };
+            Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
         }
 
         public override Task Shutdown(CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -242,16 +280,31 @@ public class CoreDelayedRetryContractTests
         public override string ToTransportAddress(QueueAddress address) => address.BaseAddress;
     }
 
-    sealed class FakeDispatcher(ConcurrentQueue<UnicastTransportOperation> dispatchedOperations) : IMessageDispatcher
+    sealed class FakeDispatcher : IMessageDispatcher
     {
-        public Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
+        readonly GooglePubSubMessageDispatcher dispatcher;
+        readonly ConcurrentQueue<UnicastTransportOperation> dispatchedOperations;
+
+        public FakeDispatcher(ConcurrentQueue<UnicastTransportOperation> dispatchedOperations)
         {
+            this.dispatchedOperations = dispatchedOperations;
+            var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions(), "project");
+            dispatcher = new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), NullLogger<GooglePubSubMessageDispatcher>.Instance);
+        }
+
+        public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
+        {
+            if (outgoingMessages.UnicastTransportOperations.Any(o => o.Properties.DelayDeliveryWith is not null))
+            {
+                // The real dispatcher must capture satellite retries before creating a Pub/Sub client.
+                await dispatcher.Dispatch(outgoingMessages, transaction, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             foreach (var operation in outgoingMessages.UnicastTransportOperations)
             {
                 dispatchedOperations.Enqueue(operation);
             }
-
-            return Task.CompletedTask;
         }
     }
 

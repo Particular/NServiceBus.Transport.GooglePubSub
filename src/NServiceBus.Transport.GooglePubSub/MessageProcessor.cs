@@ -41,12 +41,17 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             ErrorHandleResult result;
             try
             {
+                transportTransaction.Set(new RecoveringMessage(receiveAddress, errorContext.MessageId, errorContext.DelayedDeliveriesPerformed + 1));
                 result = await onError(errorContext, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 criticalErrorAction($"Failed to execute recoverability policy for message with native ID: `{message.MessageId}`", ex, cancellationToken);
                 return ProcessingOutcome.Nack;
+            }
+            finally
+            {
+                transportTransaction.Remove<RecoveringMessage>();
             }
 
             if (result == ErrorHandleResult.RetryRequired)

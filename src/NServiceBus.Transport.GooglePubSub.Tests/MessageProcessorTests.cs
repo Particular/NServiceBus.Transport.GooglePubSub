@@ -174,6 +174,45 @@ public class MessageProcessorTests
         Assert.That(errorContexts[0].Headers["custom"], Is.EqualTo("original"));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task RecoveringMarker_ExistsOnlyDuringOnError(bool recoverabilityThrows)
+    {
+        TransportTransaction? transaction = null;
+        RecoveringMessage? marker = null;
+        var markedDuringProcessing = false;
+        var criticalErrors = 0;
+        var processor = new MessageProcessor("satellite-input",
+            (context, _) =>
+            {
+                transaction = context.TransportTransaction;
+                markedDuringProcessing = transaction.TryGet(out RecoveringMessage? _);
+                throw new InvalidOperationException("Simulated handler failure");
+            },
+            (context, _) =>
+            {
+                marker = context.TransportTransaction.Get<RecoveringMessage>();
+                if (recoverabilityThrows)
+                {
+                    throw new InvalidOperationException("Simulated recoverability failure");
+                }
+
+                return Task.FromResult(ErrorHandleResult.Handled);
+            },
+            (_, _, _) => criticalErrors++, new RetryStateTracker());
+
+        var outcome = await processor.Process(Subscription, Message()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(markedDuringProcessing, Is.False);
+            Assert.That(marker, Is.EqualTo(new RecoveringMessage("satellite-input", "native-id", 1)));
+            Assert.That(transaction!.TryGet(out RecoveringMessage? _), Is.False);
+            Assert.That(criticalErrors, Is.EqualTo(recoverabilityThrows ? 1 : 0));
+            Assert.That(outcome, Is.EqualTo(recoverabilityThrows ? ProcessingOutcome.Nack : ProcessingOutcome.Ack));
+        });
+    }
+
     MessageProcessor CreateProcessor() =>
         new(
             "input",

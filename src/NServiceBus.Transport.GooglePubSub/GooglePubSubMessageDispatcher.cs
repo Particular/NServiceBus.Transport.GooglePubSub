@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,6 +10,7 @@ using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
+using NServiceBus;
 using NServiceBus.Transport;
 
 sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
@@ -21,7 +23,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         ArgumentNullException.ThrowIfNull(outgoingMessages);
 
         await Task.WhenAll(
-            Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, cancellationToken))),
+            Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, transaction, cancellationToken))),
             Task.WhenAll(outgoingMessages.MulticastTransportOperations.Select(operation => Publish(operation, cancellationToken))))
             .ConfigureAwait(false);
     }
@@ -50,12 +52,36 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         }
     }
 
-    async Task Send(UnicastTransportOperation operation, CancellationToken cancellationToken)
+    async Task Send(UnicastTransportOperation operation, TransportTransaction transaction, CancellationToken cancellationToken)
     {
+        if (TryCaptureSatelliteDelayedRetry(operation, transaction))
+        {
+            return;
+        }
+
         DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
         var publisher = await GetOrCreatePublisher(operation.Destination, cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+    }
+
+    // Satellite recoverability bypasses the pipeline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
+    static bool TryCaptureSatelliteDelayedRetry(UnicastTransportOperation operation, TransportTransaction transaction)
+    {
+        if (operation.Properties.DelayDeliveryWith is null
+            || operation.Properties.DoNotDeliverBefore is not null
+            || !transaction.TryGet(out RecoveringMessage? recovering)
+            || operation.Destination != recovering.ReceiveAddress
+            || operation.Message.MessageId != recovering.MessageId
+            || !operation.Message.Headers.TryGetValue(Headers.DelayedRetries, out var retries)
+            || !int.TryParse(retries, NumberStyles.Integer, CultureInfo.InvariantCulture, out var attempt)
+            || attempt != recovering.NextDelayedRetryAttempt)
+        {
+            return false;
+        }
+
+        transaction.Set(AckDeadlineDelayedRetry.CreatePendingRetry(operation.Properties.DelayDeliveryWith.Delay, operation.Message));
+        return true;
     }
 
     async Task Publish(MulticastTransportOperation operation, CancellationToken cancellationToken)

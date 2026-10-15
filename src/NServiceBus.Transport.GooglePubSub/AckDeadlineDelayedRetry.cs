@@ -25,12 +25,36 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
 
         if (retryCopy is null
             || !retryCopy.Extensions.TryGet(out DispatchProperties? dispatchProperties)
-            || dispatchProperties.DelayDeliveryWith is null
-            || !retryCopy.Message.Headers.TryGetValue(Headers.DelayedRetries, out var delayedRetries)
-            || !retryCopy.Message.Headers.TryGetValue(Headers.DelayedRetriesTimestamp, out var delayedRetriesTimestamp))
+            || dispatchProperties.DelayDeliveryWith is null)
         {
             throw new InvalidOperationException(
                 "NServiceBus no longer creates the delayed retry copy that the Google Pub/Sub transport reads its retry information from. Update the transport to match this NServiceBus version.");
+        }
+
+        context.Extensions.Get<TransportTransaction>()
+            .Set(CreatePendingRetry(dispatchProperties.DelayDeliveryWith.Delay, retryCopy.Message));
+
+        return [];
+    }
+
+    internal static void ValidateDelay(TimeSpan delay, string messageId)
+    {
+        if (delay > MaxDelay)
+        {
+            throw new NotSupportedException(
+                $"The Google Pub/Sub transport supports delayed retries of up to {MaxDelay.TotalSeconds} seconds, but the recoverability policy requested a delay of {delay} for message '{messageId}'. " +
+                "Reduce the delayed retries time increase or the number of delayed retries, or change the custom recoverability policy.");
+        }
+    }
+
+    internal static PendingDelayedRetry CreatePendingRetry(TimeSpan delay, OutgoingMessage retryCopy)
+    {
+        ValidateDelay(delay, retryCopy.MessageId);
+
+        if (!retryCopy.Headers.TryGetValue(Headers.DelayedRetries, out var delayedRetries)
+            || !retryCopy.Headers.TryGetValue(Headers.DelayedRetriesTimestamp, out var delayedRetriesTimestamp))
+        {
+            throw new InvalidOperationException("The NServiceBus delayed retry copy must contain NServiceBus.Retries and NServiceBus.Retries.Timestamp.");
         }
 
         var retryHeaders = new Dictionary<string, string>
@@ -39,14 +63,11 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
             [Headers.DelayedRetriesTimestamp] = delayedRetriesTimestamp
         };
 
-        if (retryCopy.Message.Headers.TryGetValue(Headers.StartNewTrace, out var startNewTrace))
+        if (retryCopy.Headers.TryGetValue(Headers.StartNewTrace, out var startNewTrace))
         {
             retryHeaders[Headers.StartNewTrace] = startNewTrace;
         }
 
-        context.Extensions.Get<TransportTransaction>()
-            .Set(new PendingDelayedRetry(dispatchProperties.DelayDeliveryWith.Delay, retryHeaders));
-
-        return [];
+        return new PendingDelayedRetry(delay, retryHeaders);
     }
 }
