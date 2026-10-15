@@ -15,7 +15,7 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
-- [Transport configuration](configuration.md) — which settings support configuration binding and when the transport captures them
+- [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, and which subscription retention it requires
 - [Logging](logging.md) — where the transport gets its logger
 - [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
 - [Exactly-once delivery](decisions/2026-10-14-exactly-once-delivery.md) — why the transport does not expose Pub/Sub's exactly-once delivery setting

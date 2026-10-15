@@ -11,7 +11,7 @@ using NServiceBus.Transport;
 /// <summary>
 /// Runs the NServiceBus pipeline for one received message and decides how the pump completes it.
 /// </summary>
-sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, RetryStateTracker retryState)
+sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, RetryStateTracker retryState, SubscriptionRetentionPolicy? retentionPolicy = null)
 {
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, CancellationToken cancellationToken = default)
     {
@@ -21,6 +21,11 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
         var headers = new Dictionary<string, string>(receivedHeaders);
         var body = message.Data.Memory;
         var transportTransaction = new TransportTransaction();
+        if (retentionPolicy is not null)
+        {
+            transportTransaction.Set(retentionPolicy.ForMessage(subscriptionId, message));
+        }
+
         var context = new ContextBag();
 
         var messageContext = new MessageContext(message.MessageId, headers, body, transportTransaction, receiveAddress, context);
@@ -43,6 +48,15 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             {
                 transportTransaction.Set(new RecoveringMessage(receiveAddress, errorContext.MessageId, errorContext.DelayedDeliveriesPerformed + 1));
                 result = await onError(errorContext, cancellationToken).ConfigureAwait(false);
+
+                if (result == ErrorHandleResult.Handled
+                    && retentionPolicy is not null
+                    && transportTransaction.TryGet(out PendingDelayedRetry? pending)
+                    && !transportTransaction.Get<MessageRetention>().CanDelay(pending.Delay))
+                {
+                    await retentionPolicy.MoveToError(errorContext, cancellationToken).ConfigureAwait(false);
+                    transportTransaction.Remove<PendingDelayedRetry>();
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {

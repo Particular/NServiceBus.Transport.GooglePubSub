@@ -16,6 +16,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly Action<string, Exception, CancellationToken> criticalErrorAction;
     readonly PubSubClientFactory factory;
     readonly ILogger logger;
+    readonly SubscriptionRetentionPolicy retentionPolicy;
 
     // In-memory failure counting for now, same approach as the SQL Server/PostgreSQL and MSMQ transports
     // TODO look at alternatives ((delivery_attempt + dead-letter topic)) as it's imprecise when scaled out across instances.
@@ -41,7 +42,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     PushRuntimeSettings? limitations;
     MessageProcessor? processor;
 
-    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger)
+    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger, string errorQueue, IMessageDispatcher dispatcher)
     {
         Id = id;
         ReceiveAddress = receiveAddress;
@@ -49,6 +50,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.criticalErrorAction = criticalErrorAction;
         this.factory = factory;
         this.logger = logger;
+        retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, dispatcher, logger, TimeProvider.System);
         Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
@@ -61,7 +63,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
     {
         this.limitations = limitations;
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, retryState);
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, retryState, retentionPolicy);
         return Task.CompletedTask;
     }
 
@@ -109,6 +111,8 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscription = await client.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+        retentionPolicy.Configure(subscriptionId, subscription);
 
         var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger);
         pump.Start();

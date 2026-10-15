@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
+using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -186,6 +187,27 @@ public class CoreDelayedRetryContractTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task InsufficientRetention_MovesToErrorWithoutDelaying(bool satellite)
+    {
+        var message = Message<FailingMessage>();
+        message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow.AddDays(-7).AddSeconds(20));
+        var receiver = satellite ? transport.SatelliteReceiver : transport.Receiver;
+
+        var outcome = await receiver.Deliver(message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(transport.DispatchedOperations.Single().Destination, Is.EqualTo("error"));
+            Assert.That(transport.DispatchedOperations.Single().Message.Headers[Faults.FaultsHeaderKeys.Message], Does.Contain("remaining Pub/Sub retention"));
+            Assert.That(transport.DispatchedOperations.Single().Properties.DelayDeliveryWith, Is.Null);
+            Assert.That(retryAttempts, Is.Empty);
+            Assert.That(Interlocked.Read(ref delayedRetryMeasurements), Is.Zero);
+        });
+    }
+
     sealed class TestSatelliteFeature : Feature
     {
         protected override void Setup(FeatureConfigurationContext context) =>
@@ -197,6 +219,7 @@ public class CoreDelayedRetryContractTests
     static PubsubMessage Message<T>() => new()
     {
         MessageId = Guid.NewGuid().ToString(),
+        PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         Data = ByteString.CopyFromUtf8("{}"),
         Attributes =
         {
@@ -273,6 +296,12 @@ public class CoreDelayedRetryContractTests
         {
             Dispatcher = new FakeDispatcher(dispatchedOperations);
             Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
+            foreach (var receiver in receivers)
+            {
+                var policy = new SubscriptionRetentionPolicy("error", Dispatcher, NullLogger.Instance, TimeProvider.System);
+                policy.Configure("subscription", new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
+                receiver.RetentionPolicy = policy;
+            }
         }
 
         public override Task Shutdown(CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -313,6 +342,8 @@ public class CoreDelayedRetryContractTests
     {
         MessageProcessor? processor;
 
+        public SubscriptionRetentionPolicy? RetentionPolicy { get; set; }
+
         public string Id { get; } = id;
 
         public string ReceiveAddress { get; } = receiveAddress;
@@ -323,7 +354,7 @@ public class CoreDelayedRetryContractTests
 
         public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
         {
-            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, new RetryStateTracker());
+            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, new RetryStateTracker(), RetentionPolicy);
             return Task.CompletedTask;
         }
 
