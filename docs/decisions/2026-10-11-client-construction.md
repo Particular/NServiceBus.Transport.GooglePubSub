@@ -9,11 +9,10 @@ The transport uses these clients at different scopes and times:
 | Client | Transport usage | Lifecycle |
 |---|---|---|
 | `PublisherServiceApiClient` | Topic administration | Created on first use and shared by the endpoint |
-| `SubscriberServiceApiClient` | Subscription administration | Created on first use and shared by the endpoint |
+| `SubscriberServiceApiClient` | Subscription administration and receiving | Created on first use and shared by the endpoint |
 | `PublisherClient` | Publishing to a topic | Created on first dispatch and cached per destination |
-| `SubscriberClient` | Receiving from a subscription | Created when a subscription pump starts |
 
-Receiving now uses `SubscriberServiceApiClient` instead of `SubscriberClient`. See [Delay retries by setting the ack deadline of the received message](2026-10-15-delayed-retries-ack-deadline.md).
+Receiving uses `SubscriberServiceApiClient` to set per-message ack deadlines. See [Delay retries by setting the ack deadline of the received message](2026-10-15-delayed-retries-ack-deadline.md).
 
 The transport discovers publish destinations during dispatch. Receivers can add subscription pumps after startup. These resources are not all known during service registration.
 

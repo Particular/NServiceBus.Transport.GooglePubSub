@@ -58,7 +58,7 @@ A poller would dispatch due messages from a table. The spike recommended this fo
 
 Capping would let custom policies keep running, but would retry earlier than the policy asked without telling anyone. Throwing makes the limit visible.
 
-### Keep SubscriberClient
+### Use SubscriberClient
 
 `SubscriberClient` manages leases and flow control, but cannot set a per-message deadline.
 
