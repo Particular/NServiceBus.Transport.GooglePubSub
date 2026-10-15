@@ -64,7 +64,7 @@ A service endpoint is a network address (host:port) that a gRPC client connects 
 | **Credentials** | How the channel authenticates to that endpoint | Resolved by GAX; see [Credentials and client customization](#credentials-and-client-customization) below |
 | **gRPC adapter** | Which underlying gRPC implementation builds the connection | `builder.GrpcAdapter`; see [Credentials and client customization](#credentials-and-client-customization) below |
 | **Channel** | The live network connection(s) to the service endpoint, built by the chosen adapter using those credentials. Multiplexes many concurrent RPC calls | `ChannelBase` / `Grpc.Net.Client.GrpcChannel`; tracked via `builder.LastCreatedChannel` and `PubSubClientFactory.ownedAdminChannels` for the clients this factory owns |
-| **Client** | The generated, strongly-typed API surface that issues RPCs over a channel | `PublisherServiceApiClient` / `SubscriberServiceApiClient` (topic/subscription **administration**); `PublisherClient` / `SubscriberClient` (actual **publish/receive**) |
+| **Client** | The generated, strongly-typed API surface that issues RPCs over a channel | `PublisherServiceApiClient` / `SubscriberServiceApiClient` (topic/subscription **administration**); `PublisherClient` (**publish**); `SubscriberServiceApiClient` (**receive**) |
 | **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection` (default `EmulatorOrProduction`, checks `PUBSUB_EMULATOR_HOST`) |
 
 A `ClientBuilderBase<TClient>` is what ties these inputs together. Given a service endpoint, a gRPC adapter, credentials, and the emulator-detection policy, building it produces both a channel (the live connection) and a client (the typed wrapper bound to that channel):
@@ -81,16 +81,16 @@ flowchart LR
     AD --> B
     CR --> B
 
-    B["ClientBuilderBase&lt;TClient&gt;.BuildAsync()<br/>(PublisherClientBuilder, SubscriberClientBuilder,<br/>PublisherServiceApiClientBuilder, SubscriberServiceApiClientBuilder)"]
+    B["ClientBuilderBase&lt;TClient&gt;.BuildAsync()<br/>(PublisherClientBuilder,<br/>PublisherServiceApiClientBuilder, SubscriberServiceApiClientBuilder)"]
 
     B --> CH["gRPC channel<br/>(owned, or pooled and shared process-wide)"]
     CH --> CL["Client"]
 
     CL --> ADM["Administration clients<br/>PublisherServiceApiClient<br/>SubscriberServiceApiClient<br/>(create/delete topics and subscriptions)"]
-    CL --> DATA["Data-plane clients<br/>PublisherClient<br/>SubscriberClient<br/>(publish and receive messages)"]
+    CL --> DATA["Data-plane clients<br/>PublisherClient (publish)<br/>SubscriberServiceApiClient (receive)"]
 ```
 
-Two clients exist per direction because Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (actually publishing or receiving messages). All four go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
+Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (publishing or receiving messages). Publishing uses `PublisherClient`. Receiving uses the same `SubscriberServiceApiClient` as subscription administration, because the receiver sets the ack deadline of individual messages, which `SubscriberClient` cannot do. See [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md). All clients go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
 
 ## Credentials and client customization
 

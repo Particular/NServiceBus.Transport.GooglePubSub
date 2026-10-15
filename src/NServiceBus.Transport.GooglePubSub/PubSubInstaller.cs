@@ -46,7 +46,7 @@ static class PubSubInstaller
             SubscriptionName = subscriptionName,
             TopicAsTopicName = topicName,
 
-            // SubscriberClient extends this automatically while a handler is running.
+            // The subscription pump extends this while a handler is running.
             //NOTE do we want to expose this (or `MaxTotalAckExtension` and maybe `AckDeadline`/`AckExtensionWindow` alongside it) as configurable settings?
             AckDeadlineSeconds = 30,
 

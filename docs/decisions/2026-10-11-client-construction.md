@@ -13,6 +13,8 @@ The transport uses these clients at different scopes and times:
 | `PublisherClient` | Publishing to a topic | Created on first dispatch and cached per destination |
 | `SubscriberClient` | Receiving from a subscription | Created when a subscription pump starts |
 
+Receiving now uses `SubscriberServiceApiClient` instead of `SubscriberClient`. See [Delay retries by setting the ack deadline of the received message](2026-10-15-delayed-retries-ack-deadline.md).
+
 The transport discovers publish destinations during dispatch. Receivers can add subscription pumps after startup. These resources are not all known during service registration.
 
 Pub/Sub resource names include a project ID. Credentials can belong to another project, as Google documents for [cross-project communication](https://cloud.google.com/pubsub/docs/access-control) and [cross-project subscriptions](https://cloud.google.com/pubsub/docs/create-subscription). Runtime metadata identifies only the current Google Cloud project, not another project hosting the resources.
