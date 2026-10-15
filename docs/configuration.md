@@ -109,12 +109,6 @@ services.AddSingleton(GoogleCredential.FromJson(json));
 
 The application supplies `services` and the credential JSON in `json`.
 
-Register `AddGrpcNetClientAdapter` when you need custom `GrpcChannelOptions`, or register another gRPC transport adapter. Otherwise, the factory configures the default adapter to use the host's service provider for channel logging. A registered `RestGrpcAdapter` does not take precedence because Pub/Sub clients use gRPC and GAX skips that adapter.
+Register `AddGrpcNetClientAdapter` when you need custom `GrpcChannelOptions`, or register another gRPC transport adapter. Otherwise, the factory configures the default adapter to use the host's service provider for [channel logging](logging.md#grpc-channel-logging). A registered `RestGrpcAdapter` does not take precedence because Pub/Sub clients use gRPC and GAX skips that adapter.
 
 GAX also applies a registered `Google.Api.Gax.Grpc.GrpcChannelOptions` and a registered `CallInvoker`. A `CallInvoker` replaces channel creation, so GAX rejects it when an endpoint or credentials are also set.
-
-## gRPC logging
-
-At the host's default `Information` log level, `Grpc.Net.Client` logs non-OK statuses, including statuses the transport handles. Examples include `AlreadyExists` during installation and `NotFound` for unprovisioned event topics.
-
-Set the `Grpc.Net.Client` category to `Warning` to suppress these informational entries. Connection and call diagnostics use `Debug` and `Trace`.

@@ -6,6 +6,9 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Transport;
 
 sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
@@ -24,11 +27,13 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
-        factory = new PubSubClientFactory(
-            settings,
-            hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
+        var serviceProvider = hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null;
+        factory = new PubSubClientFactory(settings, serviceProvider);
 
-        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory);
+        // Raw-mode hosts may provide no service provider or one without logging. See docs/logging.md.
+        var loggerFactory = serviceProvider?.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
+
+        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
         Dispatcher = dispatcher;
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
@@ -91,11 +96,13 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
     public override async Task Shutdown(CancellationToken cancellationToken = default)
     {
-        var tasks = Receivers.Values
-            .Select(r => r.StopReceive(cancellationToken))
-            .Append(dispatcher.ShutdownAsync(cancellationToken));
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        // Receivers must finish draining in-flight message processing - which may still call
+        // Dispatch - before the dispatcher shuts its publishers down. Running these concurrently
+        // would let PublisherClient.ShutdownAsync race an in-flight PublishAsync call on the same
+        // client, which throws InvalidOperationException("Publisher already shutdown, cannot use")
+        // instead of letting that message's dispatch complete.
+        await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
         await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
     }
 
