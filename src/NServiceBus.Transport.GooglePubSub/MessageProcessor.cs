@@ -15,7 +15,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 {
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, CancellationToken cancellationToken = default)
     {
-        var headers = new Dictionary<string, string>(message.Attributes);
+        var headers = ReceivedHeaders(message);
         var body = message.Data.Memory;
         var transportTransaction = new TransportTransaction();
         var context = new ContextBag();
@@ -32,7 +32,8 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
         {
             var failureCount = retryState.RecordFailure(subscriptionId, message.MessageId);
 
-            var errorContext = new ErrorContext(exception, headers, message.MessageId, body, transportTransaction, failureCount, receiveAddress, context);
+            // Recoverability sees the headers as received, not as modified by the failed pipeline.
+            var errorContext = new ErrorContext(exception, ReceivedHeaders(message), message.MessageId, body, transportTransaction, failureCount, receiveAddress, context);
 
             ErrorHandleResult result;
             try
@@ -54,4 +55,6 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             return ProcessingOutcome.Ack;
         }
     }
+
+    static Dictionary<string, string> ReceivedHeaders(PubsubMessage message) => new(message.Attributes);
 }
