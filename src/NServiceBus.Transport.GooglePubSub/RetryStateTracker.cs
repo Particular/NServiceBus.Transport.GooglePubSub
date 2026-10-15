@@ -2,7 +2,6 @@ namespace Transport.GooglePubSub;
 
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using NServiceBus;
 
 /// <summary>
 /// Tracks processing failures and delayed retries per received message. Pub/Sub cannot modify a
@@ -19,8 +18,10 @@ sealed class RetryStateTracker
     {
         if (states.TryGetValue((subscriptionId, messageId), out var state) && state.DelayedRetry is { } delayedRetry)
         {
-            headers[Headers.DelayedRetries] = delayedRetry.DelayedRetries;
-            headers[Headers.DelayedRetriesTimestamp] = delayedRetry.DelayedRetriesTimestamp;
+            foreach (var header in delayedRetry.RetryHeaders)
+            {
+                headers[header.Key] = header.Value;
+            }
         }
     }
 

@@ -141,6 +141,24 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public async Task HandlerCancellation_WithoutShutdown_GoesThroughRecoverability()
+    {
+        var processor = CreateProcessor();
+        handler = _ => throw new TaskCanceledException("Simulated timeout");
+        errorHandlers.Enqueue(_ => ErrorHandleResult.RetryRequired);
+
+        var outcome = await processor.Process(Subscription, Message()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Nack));
+            Assert.That(errorContexts, Has.Count.EqualTo(1));
+            Assert.That(errorContexts[0].ImmediateProcessingFailures, Is.EqualTo(1));
+            Assert.That(errorContexts[0].Exception, Is.TypeOf<TaskCanceledException>());
+        });
+    }
+
+    [Test]
     public async Task OnError_ReceivesHeadersAsReceived()
     {
         var processor = CreateProcessor();
@@ -171,7 +189,11 @@ public class MessageProcessorTests
     // Simulates AckDeadlineDelayedRetry, which stores the retry in the transport transaction.
     static Func<ErrorContext, ErrorHandleResult> ScheduleDelayedRetry(TimeSpan delay, string retries) => context =>
     {
-        context.TransportTransaction.Set(new PendingDelayedRetry(delay, retries, RetryTimestamp));
+        context.TransportTransaction.Set(new PendingDelayedRetry(delay, new Dictionary<string, string>
+        {
+            [Headers.DelayedRetries] = retries,
+            [Headers.DelayedRetriesTimestamp] = RetryTimestamp
+        }));
         return ErrorHandleResult.Handled;
     };
 

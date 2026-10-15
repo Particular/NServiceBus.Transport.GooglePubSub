@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,8 +16,8 @@ using Microsoft.Extensions.Logging;
 /// </summary>
 sealed partial class SubscriptionPump
 {
-    // Subscriptions can have an ack deadline as short as 10 s, so every message still in flight
-    // at a tick is extended, starting with the first tick after it arrives.
+    // Subscriptions can have an ack deadline as short as 10 s, so a message still in flight is first
+    // extended at the first tick after it arrives, then again every LeaseRenewalMargin.
     static readonly TimeSpan LeaseRenewalInterval = TimeSpan.FromSeconds(5);
     static readonly TimeSpan LeaseRenewalMargin = TimeSpan.FromSeconds(30);
     static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromMinutes(60);
@@ -30,7 +31,7 @@ sealed partial class SubscriptionPump
     readonly MessageProcessor processor;
     readonly ILogger logger;
     readonly SemaphoreSlim concurrencyLimiter;
-    readonly SemaphoreSlim ackDeadlineLock = new(1, 1);
+    readonly object renewalLock = new();
     readonly ConcurrentDictionary<string, Lease> leases = new(StringComparer.Ordinal);
     readonly ConcurrentDictionary<long, Task> processingTasks = new();
     readonly CancellationTokenSource pullCancellation = new();
@@ -38,6 +39,7 @@ sealed partial class SubscriptionPump
     readonly CancellationTokenSource leaseRenewalCancellation = new();
     Task? pullLoop;
     Task? leaseRenewalLoop;
+    Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
     public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, MessageProcessor processor, ILogger logger)
@@ -79,7 +81,6 @@ sealed partial class SubscriptionPump
         processingCancellation.Dispose();
         leaseRenewalCancellation.Dispose();
         concurrencyLimiter.Dispose();
-        ackDeadlineLock.Dispose();
     }
 
     async Task PullMessages(CancellationToken cancellationToken)
@@ -121,14 +122,14 @@ sealed partial class SubscriptionPump
         await concurrencyLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         var reservedSlots = 1;
-        while (reservedSlots < maxConcurrency && concurrencyLimiter.Wait(0, cancellationToken))
-        {
-            reservedSlots++;
-        }
-
         var startedSlots = 0;
         try
         {
+            while (reservedSlots < maxConcurrency && concurrencyLimiter.Wait(0, CancellationToken.None))
+            {
+                reservedSlots++;
+            }
+
             var request = new PullRequest
             {
                 SubscriptionAsSubscriptionName = subscriptionName,
@@ -178,8 +179,9 @@ sealed partial class SubscriptionPump
             {
                 outcome = ProcessingOutcome.Nack;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex)
             {
+                // Also reached during shutdown, so that the message is always completed and Stop does not fault.
                 LogProcessingFailed(logger, ex, receivedMessage.Message.MessageId, subscriptionName.SubscriptionId);
                 outcome = ProcessingOutcome.Nack;
             }
@@ -206,17 +208,16 @@ sealed partial class SubscriptionPump
                 return;
             }
 
-            // The lease was removed above and this waits for a running renewal batch, so no renewal can
-            // overwrite this deadline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
-            await ackDeadlineLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            // The lease was removed above, so later renewals skip it. Waiting for the running renewal
+            // ensures it cannot overwrite this deadline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
+            Task runningRenewal;
+            lock (renewalLock)
             {
-                await client.ModifyAckDeadlineAsync(subscriptionName, [ackId], outcome.AckDeadlineSeconds, cancellationToken).ConfigureAwait(false);
+                runningRenewal = currentRenewal;
             }
-            finally
-            {
-                ackDeadlineLock.Release();
-            }
+
+            await runningRenewal.ConfigureAwait(false);
+            await client.ModifyAckDeadlineAsync(subscriptionName, [ackId], outcome.AckDeadlineSeconds, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -232,15 +233,14 @@ sealed partial class SubscriptionPump
         {
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                await ackDeadlineLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
+                Task renewal;
+                lock (renewalLock)
                 {
-                    await RenewDueLeases(cancellationToken).ConfigureAwait(false);
+                    renewal = RenewDueLeases(DueAckIds(), cancellationToken);
+                    currentRenewal = renewal;
                 }
-                finally
-                {
-                    ackDeadlineLock.Release();
-                }
+
+                await renewal.ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -248,13 +248,19 @@ sealed partial class SubscriptionPump
         }
     }
 
-    async Task RenewDueLeases(CancellationToken cancellationToken)
+    List<string> DueAckIds()
     {
         var now = DateTimeOffset.UtcNow;
-        var dueAckIds = leases
+        return leases
             .Where(entry => entry.Value.RenewAt <= now && now - entry.Value.ReceivedAt < MaxLeaseDuration)
             .Select(entry => entry.Key)
             .ToList();
+    }
+
+    // Never throws, because completions await the running renewal before setting a deadline.
+    async Task RenewDueLeases(List<string> dueAckIds, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
 
         foreach (var batch in dueAckIds.Chunk(MaxAckIdsPerRequest))
         {
@@ -262,7 +268,11 @@ sealed partial class SubscriptionPump
             {
                 await client.ModifyAckDeadlineAsync(subscriptionName, batch, LeaseExtensionSeconds, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (IsCancellation(ex, cancellationToken))
+            {
+                return;
+            }
+            catch (Exception ex)
             {
                 LogLeaseRenewalFailed(logger, ex, batch.Length, subscriptionName.SubscriptionId);
                 continue;

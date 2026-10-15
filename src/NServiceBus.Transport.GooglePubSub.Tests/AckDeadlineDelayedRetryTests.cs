@@ -85,9 +85,22 @@ public class AckDeadlineDelayedRetryTests
         Assert.Multiple(() =>
         {
             Assert.That(delayedRetry!.Delay, Is.EqualTo(TimeSpan.FromSeconds(15)));
-            Assert.That(delayedRetry.DelayedRetries, Is.EqualTo("3"));
-            Assert.That(DateTimeOffsetHelper.ToDateTimeOffset(delayedRetry.DelayedRetriesTimestamp), Is.GreaterThan(before));
+            Assert.That(delayedRetry.RetryHeaders[Headers.DelayedRetries], Is.EqualTo("3"));
+            Assert.That(DateTimeOffsetHelper.ToDateTimeOffset(delayedRetry.RetryHeaders[Headers.DelayedRetriesTimestamp]), Is.GreaterThan(before));
+            Assert.That(delayedRetry.RetryHeaders, Does.Not.ContainKey(Headers.StartNewTrace));
         });
+    }
+
+    [Test]
+    public void DelayedRetry_CarriesStartNewTrace()
+    {
+        var context = new FakeRecoverabilityContext(RecoverabilityAction.ImmediateRetry());
+        context.Metadata[Headers.StartNewTrace] = bool.TrueString;
+
+        _ = new AckDeadlineDelayedRetry(TimeSpan.FromSeconds(15)).GetRoutingContexts(context);
+
+        Assert.That(context.TransportTransaction.TryGet(out PendingDelayedRetry? delayedRetry), Is.True);
+        Assert.That(delayedRetry!.RetryHeaders[Headers.StartNewTrace], Is.EqualTo(bool.TrueString));
     }
 
     [Test]

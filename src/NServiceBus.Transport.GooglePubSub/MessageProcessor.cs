@@ -15,7 +15,10 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 {
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, CancellationToken cancellationToken = default)
     {
-        var headers = ReceivedHeaders(subscriptionId, message);
+        var receivedHeaders = new Dictionary<string, string>(message.Attributes);
+        retryState.ApplyRetryHeaders(subscriptionId, message.MessageId, receivedHeaders);
+
+        var headers = new Dictionary<string, string>(receivedHeaders);
         var body = message.Data.Memory;
         var transportTransaction = new TransportTransaction();
         var context = new ContextBag();
@@ -28,19 +31,19 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             retryState.Clear(subscriptionId, message.MessageId);
             return ProcessingOutcome.Ack;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             var failureCount = retryState.RecordFailure(subscriptionId, message.MessageId);
 
             // Recoverability sees the headers as received, not as modified by the failed pipeline.
-            var errorContext = new ErrorContext(exception, ReceivedHeaders(subscriptionId, message), message.MessageId, body, transportTransaction, failureCount, receiveAddress, context);
+            var errorContext = new ErrorContext(exception, receivedHeaders, message.MessageId, body, transportTransaction, failureCount, receiveAddress, context);
 
             ErrorHandleResult result;
             try
             {
                 result = await onError(errorContext, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 criticalErrorAction($"Failed to execute recoverability policy for message with native ID: `{message.MessageId}`", ex, cancellationToken);
                 return ProcessingOutcome.Nack;
@@ -60,12 +63,5 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             retryState.Clear(subscriptionId, message.MessageId);
             return ProcessingOutcome.Ack;
         }
-    }
-
-    Dictionary<string, string> ReceivedHeaders(string subscriptionId, PubsubMessage message)
-    {
-        var headers = new Dictionary<string, string>(message.Attributes);
-        retryState.ApplyRetryHeaders(subscriptionId, message.MessageId, headers);
-        return headers;
     }
 }

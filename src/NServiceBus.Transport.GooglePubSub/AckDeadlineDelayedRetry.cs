@@ -33,8 +33,19 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
                 "NServiceBus no longer creates the delayed retry copy that the Google Pub/Sub transport reads its retry information from. Update the transport to match this NServiceBus version.");
         }
 
+        var retryHeaders = new Dictionary<string, string>
+        {
+            [Headers.DelayedRetries] = delayedRetries,
+            [Headers.DelayedRetriesTimestamp] = delayedRetriesTimestamp
+        };
+
+        if (retryCopy.Message.Headers.TryGetValue(Headers.StartNewTrace, out var startNewTrace))
+        {
+            retryHeaders[Headers.StartNewTrace] = startNewTrace;
+        }
+
         context.Extensions.Get<TransportTransaction>()
-            .Set(new PendingDelayedRetry(dispatchProperties.DelayDeliveryWith.Delay, delayedRetries, delayedRetriesTimestamp));
+            .Set(new PendingDelayedRetry(dispatchProperties.DelayDeliveryWith.Delay, retryHeaders));
 
         return [];
     }
