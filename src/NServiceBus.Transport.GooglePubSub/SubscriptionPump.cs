@@ -206,7 +206,8 @@ sealed partial class SubscriptionPump
                 return;
             }
 
-            // A renewal batch that is already running could otherwise overwrite this deadline after it is set.
+            // The lease was removed above and this waits for a running renewal batch, so no renewal can
+            // overwrite this deadline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
             await ackDeadlineLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {

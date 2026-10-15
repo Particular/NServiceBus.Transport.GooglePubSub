@@ -52,7 +52,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
     async Task Send(UnicastTransportOperation operation, CancellationToken cancellationToken)
     {
-        ThrowIfDelayRequested(operation);
+        DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
         var publisher = await GetOrCreatePublisher(operation.Destination, cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
@@ -60,7 +60,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
     async Task Publish(MulticastTransportOperation operation, CancellationToken cancellationToken)
     {
-        ThrowIfDelayRequested(operation);
+        DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
         // Installers cannot enumerate event types this endpoint may publish, so deployment must provision event topics.
         var topicId = topology.GetPublishTopic(operation.MessageType);
@@ -79,15 +79,6 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
             }
 
             LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
-        }
-    }
-
-    static void ThrowIfDelayRequested(IOutgoingTransportOperation operation)
-    {
-        if (operation.Properties.DelayDeliveryWith is not null || operation.Properties.DoNotDeliverBefore is not null)
-        {
-            throw new NotSupportedException(
-                $"The Google Pub/Sub transport does not support delayed delivery yet. Remove the requested delay for message '{operation.Message.MessageId}'.");
         }
     }
 

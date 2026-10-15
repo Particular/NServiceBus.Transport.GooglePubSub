@@ -15,7 +15,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 {
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, CancellationToken cancellationToken = default)
     {
-        var headers = ReceivedHeaders(message);
+        var headers = ReceivedHeaders(subscriptionId, message);
         var body = message.Data.Memory;
         var transportTransaction = new TransportTransaction();
         var context = new ContextBag();
@@ -33,7 +33,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             var failureCount = retryState.RecordFailure(subscriptionId, message.MessageId);
 
             // Recoverability sees the headers as received, not as modified by the failed pipeline.
-            var errorContext = new ErrorContext(exception, ReceivedHeaders(message), message.MessageId, body, transportTransaction, failureCount, receiveAddress, context);
+            var errorContext = new ErrorContext(exception, ReceivedHeaders(subscriptionId, message), message.MessageId, body, transportTransaction, failureCount, receiveAddress, context);
 
             ErrorHandleResult result;
             try
@@ -51,10 +51,21 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
                 return ProcessingOutcome.Nack;
             }
 
+            if (transportTransaction.TryGet(out PendingDelayedRetry? delayedRetry))
+            {
+                retryState.ScheduleDelayedRetry(subscriptionId, message.MessageId, delayedRetry);
+                return ProcessingOutcome.RedeliverAfter((int)Math.Ceiling(delayedRetry.Delay.TotalSeconds));
+            }
+
             retryState.Clear(subscriptionId, message.MessageId);
             return ProcessingOutcome.Ack;
         }
     }
 
-    static Dictionary<string, string> ReceivedHeaders(PubsubMessage message) => new(message.Attributes);
+    Dictionary<string, string> ReceivedHeaders(string subscriptionId, PubsubMessage message)
+    {
+        var headers = new Dictionary<string, string>(message.Attributes);
+        retryState.ApplyRetryHeaders(subscriptionId, message.MessageId, headers);
+        return headers;
+    }
 }
