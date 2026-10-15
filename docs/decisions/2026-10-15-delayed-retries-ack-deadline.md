@@ -4,7 +4,7 @@
 
 NServiceBus enables delayed retries only when the transport reports `SupportsDelayedDelivery`. Its `DelayedRetry` action then dispatches a copy of the failed message with `DelayDeliveryWith`, and expects the transport to deliver that copy after the delay.
 
-Pub/Sub has no per-message scheduled delivery. A subscriber can only postpone redelivery of a message it has received, by setting the message's ack deadline with `ModifyAckDeadline`. The [delayed retries spike](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/9) measured this against a Google Cloud project:
+Pub/Sub has no per-message scheduled delivery. A subscriber can only postpone redelivery of a message it has received, by setting the message's ack deadline with `ModifyAckDeadline`. We confirmed the following against a Google Cloud project:
 
 - `ModifyAckDeadline` accepts 0 to 600 seconds and rejects 601.
 - A 5 s delay redelivered after 5.7 s, and a 10 s delay after 10.7 s.
