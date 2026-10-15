@@ -43,7 +43,7 @@ Implemented in [pull request #15](https://github.com/Particular/NServiceBus.Tran
 - GAX controls credential precedence and token refresh.
 - The transport owns client caching and shutdown. It flushes publishers, stops subscription pumps, and releases administration channels it created; SDK-pooled channels remain shared.
 - Additional supported client settings may require a transport option. GAX DI registrations provide credential and channel customization without exposing complete builders.
-- Connecting channel logging also exposes non-OK gRPC statuses that the transport handles. Applications can adjust the `Grpc.Net.Client` log level as described in [transport configuration](../configuration.md#grpc-logging).
+- Connecting channel logging also exposes non-OK gRPC statuses that the transport handles. Applications can adjust the `Grpc.Net.Client` log level as described in [logging](../logging.md#grpc-channel-logging).
 
 ## Alternative approaches
 

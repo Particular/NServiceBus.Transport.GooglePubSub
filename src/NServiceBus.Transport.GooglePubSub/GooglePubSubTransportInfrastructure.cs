@@ -6,6 +6,9 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Transport;
 
 sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
@@ -24,11 +27,13 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         this.hostSettings = hostSettings;
         this.sendingAddresses = sendingAddresses;
 
-        factory = new PubSubClientFactory(
-            settings,
-            hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null);
+        var serviceProvider = hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null;
+        factory = new PubSubClientFactory(settings, serviceProvider);
 
-        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory);
+        // Raw-mode hosts may provide no service provider or one without logging. See docs/logging.md.
+        var loggerFactory = serviceProvider?.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
+
+        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
         Dispatcher = dispatcher;
 
         var receiverMap = new Dictionary<string, IMessageReceiver>();
