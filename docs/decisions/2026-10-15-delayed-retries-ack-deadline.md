@@ -28,6 +28,8 @@ The transport reports `SupportsDelayedDelivery` and supports delayed retries of 
 - Pub/Sub cannot modify a message on redelivery. The receiver keeps immediate failures and the retry headers in memory per subscription and message ID, adds the headers to each redelivery, and restarts immediate failures from zero when it schedules a delayed retry.
 - Delayed sends and saga timeouts throw `NotSupportedException` when they are sent, from a routing behavior. The dispatcher throws the same exception for operations that bypass the pipeline.
 
+Implemented in [pull request #22](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/22).
+
 ## Consequences
 
 - Delayed retries need no infrastructure beyond the subscription. Each delayed retry costs one `ModifyAckDeadline` call instead of a publish and a delivery.
