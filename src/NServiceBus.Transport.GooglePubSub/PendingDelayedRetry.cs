@@ -8,5 +8,5 @@ using System.Collections.Generic;
 /// applies it by setting the message's ack deadline instead of acknowledging the message.
 /// </summary>
 /// <param name="Delay">The requested retry delay.</param>
-/// <param name="RetryHeaders">The headers core set on the retry copy, which the receiver adds to each redelivery.</param>
+/// <param name="RetryHeaders">The complete header snapshot of the retry copy, used as the received headers on redelivery.</param>
 sealed record PendingDelayedRetry(TimeSpan Delay, IReadOnlyDictionary<string, string> RetryHeaders);

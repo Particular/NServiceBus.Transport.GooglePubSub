@@ -51,23 +51,12 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
     {
         ValidateDelay(delay, retryCopy.MessageId);
 
-        if (!retryCopy.Headers.TryGetValue(Headers.DelayedRetries, out var delayedRetries)
-            || !retryCopy.Headers.TryGetValue(Headers.DelayedRetriesTimestamp, out var delayedRetriesTimestamp))
+        if (!retryCopy.Headers.ContainsKey(Headers.DelayedRetries)
+            || !retryCopy.Headers.ContainsKey(Headers.DelayedRetriesTimestamp))
         {
             throw new InvalidOperationException("The NServiceBus delayed retry copy must contain NServiceBus.Retries and NServiceBus.Retries.Timestamp.");
         }
 
-        var retryHeaders = new Dictionary<string, string>
-        {
-            [Headers.DelayedRetries] = delayedRetries,
-            [Headers.DelayedRetriesTimestamp] = delayedRetriesTimestamp
-        };
-
-        if (retryCopy.Headers.TryGetValue(Headers.StartNewTrace, out var startNewTrace))
-        {
-            retryHeaders[Headers.StartNewTrace] = startNewTrace;
-        }
-
-        return new PendingDelayedRetry(delay, retryHeaders);
+        return new PendingDelayedRetry(delay, new Dictionary<string, string>(retryCopy.Headers));
     }
 }

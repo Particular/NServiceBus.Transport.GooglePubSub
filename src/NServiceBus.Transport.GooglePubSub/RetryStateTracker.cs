@@ -12,12 +12,13 @@ sealed class RetryStateTracker
     readonly ConcurrentDictionary<(string SubscriptionId, string MessageId), RetryState> states = new();
 
     /// <summary>
-    /// Adds the delayed retry headers that a copy of the message would have carried.
+    /// Replaces the received headers with the complete header snapshot of the delayed retry copy.
     /// </summary>
     public void ApplyRetryHeaders(string subscriptionId, string messageId, Dictionary<string, string> headers)
     {
         if (states.TryGetValue((subscriptionId, messageId), out var state) && state.DelayedRetry is { } delayedRetry)
         {
+            headers.Clear();
             foreach (var header in delayedRetry.RetryHeaders)
             {
                 headers[header.Key] = header.Value;

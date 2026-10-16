@@ -44,7 +44,7 @@ public class DispatcherTests
         var delay = TimeSpan.FromMilliseconds(delayMilliseconds);
         var message = RetryCopy();
         message.Headers[Headers.StartNewTrace] = bool.TrueString;
-        message.Headers["unrelated"] = "not a retry header";
+        message.Headers["custom"] = "original";
 
         await dispatcher.Dispatch(RetryOperations(message, delay), transaction).ConfigureAwait(false);
 
@@ -55,7 +55,7 @@ public class DispatcherTests
             Assert.That(pending.RetryHeaders[Headers.DelayedRetries], Is.EqualTo("1"));
             Assert.That(pending.RetryHeaders[Headers.DelayedRetriesTimestamp], Is.EqualTo(message.Headers[Headers.DelayedRetriesTimestamp]));
             Assert.That(pending.RetryHeaders[Headers.StartNewTrace], Is.EqualTo(bool.TrueString));
-            Assert.That(pending.RetryHeaders, Does.Not.ContainKey("unrelated"));
+            Assert.That(pending.RetryHeaders, Is.EquivalentTo(message.Headers));
         });
     }
 

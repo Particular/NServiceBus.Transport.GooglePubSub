@@ -71,6 +71,61 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public async Task DelayedRetries_ReplaceHeadersWithSnapshotsAcrossRedeliveries()
+    {
+        var processor = CreateProcessor();
+        var message = Message();
+        message.Attributes["removed-by-core"] = "original";
+        var receivedHeaders = new List<Dictionary<string, string>>();
+        handler = context =>
+        {
+            receivedHeaders.Add(new Dictionary<string, string>(context.Headers));
+            context.Headers["pipeline-only"] = "must not persist";
+            context.Headers["custom"] = "failed pipeline mutation";
+            return receivedHeaders.Count < 3
+                ? Task.FromException(new InvalidOperationException("Simulated failure"))
+                : Task.CompletedTask;
+        };
+        errorHandlers.Enqueue(context =>
+        {
+            var retryHeaders = new Dictionary<string, string>(context.Headers)
+            {
+                ["custom"] = "updated by core",
+                ["future-core-header"] = "added by core"
+            };
+            retryHeaders.Remove("removed-by-core");
+            return ScheduleDelayedRetry(TimeSpan.FromSeconds(5), "1", retryHeaders)(context);
+        });
+        errorHandlers.Enqueue(ScheduleDelayedRetry(TimeSpan.FromSeconds(10), "2"));
+
+        var first = await processor.Process(Subscription, message).ConfigureAwait(false);
+        var second = await processor.Process(Subscription, message).ConfigureAwait(false);
+        var third = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.EqualTo(ProcessingOutcome.RedeliverAfter(5)));
+            Assert.That(second, Is.EqualTo(ProcessingOutcome.RedeliverAfter(10)));
+            Assert.That(third, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(receivedHeaders[0]["custom"], Is.EqualTo("original"));
+            Assert.That(receivedHeaders[0]["removed-by-core"], Is.EqualTo("original"));
+            for (var delivery = 1; delivery < 3; delivery++)
+            {
+                Assert.That(receivedHeaders[delivery]["custom"], Is.EqualTo("updated by core"));
+                Assert.That(receivedHeaders[delivery]["future-core-header"], Is.EqualTo("added by core"));
+                Assert.That(receivedHeaders[delivery], Does.Not.ContainKey("removed-by-core"));
+                Assert.That(receivedHeaders[delivery], Does.Not.ContainKey("pipeline-only"));
+                Assert.That(receivedHeaders[delivery][Headers.DelayedRetries], Is.EqualTo(delivery.ToString()));
+            }
+
+            Assert.That(errorContexts[1].Headers["custom"], Is.EqualTo("updated by core"));
+            Assert.That(errorContexts[1].Headers, Does.Not.ContainKey("pipeline-only"));
+            Assert.That(message.Attributes["custom"], Is.EqualTo("original"));
+            Assert.That(message.Attributes["removed-by-core"], Is.EqualTo("original"));
+        });
+    }
+
+    [Test]
     public async Task DelayedRetry_RoundsDelayUpToWholeSeconds()
     {
         var processor = CreateProcessor();
@@ -226,13 +281,15 @@ public class MessageProcessorTests
             new RetryStateTracker());
 
     // Simulates AckDeadlineDelayedRetry, which stores the retry in the transport transaction.
-    static Func<ErrorContext, ErrorHandleResult> ScheduleDelayedRetry(TimeSpan delay, string retries) => context =>
+    static Func<ErrorContext, ErrorHandleResult> ScheduleDelayedRetry(TimeSpan delay, string retries, Dictionary<string, string>? retryHeaders = null) => context =>
     {
-        context.TransportTransaction.Set(new PendingDelayedRetry(delay, new Dictionary<string, string>
+        var snapshot = new Dictionary<string, string>(retryHeaders ?? context.Headers)
         {
             [Headers.DelayedRetries] = retries,
             [Headers.DelayedRetriesTimestamp] = RetryTimestamp
-        }));
+        };
+        context.TransportTransaction.Set(AckDeadlineDelayedRetry.CreatePendingRetry(delay,
+            new OutgoingMessage(context.MessageId, snapshot, context.Body)));
         return ErrorHandleResult.Handled;
     };
 

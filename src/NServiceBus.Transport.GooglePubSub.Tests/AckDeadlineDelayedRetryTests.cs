@@ -92,6 +92,42 @@ public class AckDeadlineDelayedRetryTests
     }
 
     [Test]
+    public void CreatePendingRetry_SnapshotsAllHeadersWithoutSharingTheDictionary()
+    {
+        var headers = new Dictionary<string, string>
+        {
+            [Headers.DelayedRetries] = "1",
+            [Headers.DelayedRetriesTimestamp] = DateTimeOffsetHelper.ToWireFormattedString(DateTimeOffset.UtcNow),
+            ["future-core-header"] = "value"
+        };
+        var expected = new Dictionary<string, string>(headers);
+
+        var pending = AckDeadlineDelayedRetry.CreatePendingRetry(TimeSpan.FromSeconds(5),
+            new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty));
+        headers["future-core-header"] = "modified after capture";
+        headers.Remove(Headers.DelayedRetriesTimestamp);
+
+        Assert.That(pending.RetryHeaders, Is.EquivalentTo(expected));
+    }
+
+    [TestCase(Headers.DelayedRetries)]
+    [TestCase(Headers.DelayedRetriesTimestamp)]
+    public void CreatePendingRetry_RequiresCoreRetryHeaders(string missingHeader)
+    {
+        var headers = new Dictionary<string, string>
+        {
+            [Headers.DelayedRetries] = "1",
+            [Headers.DelayedRetriesTimestamp] = DateTimeOffsetHelper.ToWireFormattedString(DateTimeOffset.UtcNow)
+        };
+        headers.Remove(missingHeader);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => AckDeadlineDelayedRetry.CreatePendingRetry(
+            TimeSpan.FromSeconds(5), new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty)));
+
+        Assert.That(exception!.Message, Does.Contain("NServiceBus.Retries").And.Contain("NServiceBus.Retries.Timestamp"));
+    }
+
+    [Test]
     public void DelayedRetry_CarriesStartNewTrace()
     {
         var context = new FakeRecoverabilityContext(RecoverabilityAction.ImmediateRetry());
@@ -130,7 +166,11 @@ public class AckDeadlineDelayedRetryTests
         var routingContext = CreateRoutingContext();
         routingContext.Extensions.Set(dispatchProperties);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => new ThrowIfDelayedDeliveryRequestedBehavior().Invoke(routingContext, _ => Task.Delay(0, cancellationToken))).ConfigureAwait(false);
+        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => new ThrowIfDelayedDeliveryRequestedBehavior().Invoke(routingContext, _ =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        })).ConfigureAwait(false);
 
         Assert.That(exception!.Message, Is.EqualTo(DispatcherTests.ExpectedDelayedDeliveryMessage("message-id")));
     }
