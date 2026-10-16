@@ -60,7 +60,7 @@ Every receiving subscription must have message retention greater than 24 hours. 
 
 Before starting each subscription pump, the transport reads `MessageRetentionDuration` with `GetSubscription`. This includes externally provisioned subscriptions and event subscriptions added at runtime. The receiving identity needs `pubsub.subscriptions.get`, even when installers are disabled. Missing or insufficient retention prevents the pump from starting.
 
-Pub/Sub measures retention from publish time. Before scheduling a delayed retry, the transport checks the message's `PublishTime` against the subscription's retention. The remaining time must exceed the retry delay, rounded up to whole seconds, plus a 30-second safety margin. Otherwise, the transport moves the message to the error queue. A missing publish time also prevents a delayed retry.
+Pub/Sub measures retention from publish time. Before scheduling a delayed retry, the transport checks the message's `PublishTime` against the subscription's retention. The remaining time must exceed the retry delay, rounded up to whole seconds, plus a 30-second safety margin. Otherwise, the transport moves the message to the error queue.
 
 The 24-hour minimum is an operational requirement, not a hard limit on total retry lifetime. The transport validates subscription retention, without relying on any longer topic retention. It reads the setting when a pump starts and does not monitor external changes while that pump runs. Long outages or a reduction in retention can still cause expiration.
 
