@@ -21,11 +21,17 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
     public override IReadOnlyCollection<IRoutingContext> GetRoutingContexts(IRecoverabilityActionContext context)
     {
         // The base implementation raises the retry notification, logs the retry, and sets the retry headers on the copy.
-        var retryCopy = base.GetRoutingContexts(context).SingleOrDefault();
+        var routingContexts = base.GetRoutingContexts(context);
 
-        if (retryCopy is null
-            || !retryCopy.Extensions.TryGet(out DispatchProperties? dispatchProperties)
-            || dispatchProperties.DelayDeliveryWith is null)
+        if (routingContexts.Count != 1)
+        {
+            throw new InvalidOperationException(
+                "NServiceBus no longer creates exactly one delayed retry copy that the Google Pub/Sub transport reads its retry information from. Update the transport to match this NServiceBus version.");
+        }
+
+        var retryCopy = routingContexts.First();
+
+        if (!retryCopy.Extensions.TryGet(out DispatchProperties? dispatchProperties) || dispatchProperties.DelayDeliveryWith is null)
         {
             throw new InvalidOperationException(
                 "NServiceBus no longer creates the delayed retry copy that the Google Pub/Sub transport reads its retry information from. Update the transport to match this NServiceBus version.");
