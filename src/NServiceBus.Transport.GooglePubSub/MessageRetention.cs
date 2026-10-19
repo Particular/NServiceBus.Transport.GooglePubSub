@@ -10,5 +10,5 @@ sealed record MessageRetention(DateTimeOffset? ExpiresAt, TimeProvider TimeProvi
     internal static readonly TimeSpan SafetyMargin = TimeSpan.FromSeconds(30);
 
     public bool CanDelay(TimeSpan delay) =>
-        ExpiresAt is { } expiry && expiry - TimeProvider.GetUtcNow() > TimeSpan.FromSeconds(Math.Ceiling(delay.TotalSeconds)) + SafetyMargin;
+        ExpiresAt is { } expiry && expiry - TimeProvider.GetUtcNow() > TimeSpan.FromSeconds(PendingDelayedRetry.ToAckDeadlineSeconds(delay)) + SafetyMargin;
 }

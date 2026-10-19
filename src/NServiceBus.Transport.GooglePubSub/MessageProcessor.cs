@@ -76,7 +76,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             if (transportTransaction.TryGet(out PendingDelayedRetry? delayedRetry))
             {
                 retryState.ScheduleDelayedRetry(subscriptionId, message.MessageId, delayedRetry);
-                return ProcessingOutcome.RedeliverAfter((int)Math.Ceiling(delayedRetry.Delay.TotalSeconds));
+                return ProcessingOutcome.RedeliverAfter(delayedRetry.AckDeadlineSeconds);
             }
 
             retryState.Clear(subscriptionId, message.MessageId);
