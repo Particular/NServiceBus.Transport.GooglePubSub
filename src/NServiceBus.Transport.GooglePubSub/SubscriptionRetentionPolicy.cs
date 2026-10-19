@@ -20,6 +20,8 @@ sealed partial class SubscriptionRetentionPolicy(string errorQueue, IMessageDisp
     internal static readonly TimeSpan MinimumRetention = TimeSpan.FromHours(24);
     readonly ConcurrentDictionary<string, TimeSpan> subscriptions = new(StringComparer.Ordinal);
 
+    public bool IsConfigured(string subscriptionId) => subscriptions.ContainsKey(subscriptionId);
+
     public void Configure(string subscriptionId, Subscription subscription)
     {
         var retention = subscription.MessageRetentionDuration?.ToTimeSpan()
@@ -41,6 +43,10 @@ sealed partial class SubscriptionRetentionPolicy(string errorQueue, IMessageDisp
 
     // Satellite recoverability bypasses the pipeline, so this fallback forwards the message after the
     // dispatcher captures its retry. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
+    // This is a deliberate second move-to-error path, separate from
+    // AckDeadlineDelayedRetryBehavior's pipeline-sourced one (which uses core's
+    // RecoverabilityAction.MoveToError and its normal fault-header stamping) - satellites never run
+    // that behavior, so this hand-builds the equivalent fault headers instead. Keep both in sync.
     public async Task MoveToError(ErrorContext context, CancellationToken cancellationToken = default)
     {
         var headers = new Dictionary<string, string>(context.Headers)

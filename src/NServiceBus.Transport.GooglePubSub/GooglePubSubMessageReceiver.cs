@@ -127,8 +127,14 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
-        var subscription = await client.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
-        retentionPolicy.Configure(subscriptionId, subscription);
+
+        if (!retentionPolicy.IsConfigured(subscriptionId))
+        {
+            // Retention is read once per subscription id and cached, not continuously - ChangeConcurrency
+            // restarts every existing pump, so this avoids a redundant GetSubscriptionAsync RPC on every restart.
+            var subscription = await client.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+            retentionPolicy.Configure(subscriptionId, subscription);
+        }
 
         var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger);
         pump.Start();
