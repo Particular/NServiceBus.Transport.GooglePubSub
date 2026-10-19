@@ -104,8 +104,24 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         }
     }
 
-    Task StartPump(string subscriptionId, CancellationToken cancellationToken) =>
-        pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, cancellationToken))).Value;
+    async Task StartPump(string subscriptionId, CancellationToken cancellationToken)
+    {
+        var lazyPump = pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, cancellationToken)));
+
+        try
+        {
+            await lazyPump.Value.ConfigureAwait(false);
+        }
+        catch
+        {
+            // A faulted build (e.g. the subscription's retention is too short) must not permanently
+            // poison this subscription id - remove it, if it is still the entry that faulted, so the
+            // next Subscribe() call gets to try again. Same retry-on-failure approach as
+            // PubSubClientFactory's admin-client cache.
+            pumps.TryRemove(KeyValuePair.Create(subscriptionId, lazyPump));
+            throw;
+        }
+    }
 
     async Task<SubscriptionPump> BuildAndStartPump(string subscriptionId, CancellationToken cancellationToken)
     {
@@ -132,6 +148,13 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         await StopReceive(cancellationToken).ConfigureAwait(false);
         this.limitations = limitations;
         started = true;
-        await Task.WhenAll(subscriptionIds.Select(id => StartPump(id, cancellationToken))).ConfigureAwait(false);
+
+        // A Subscribe()/Unsubscribe() call can land while started was false, between StopReceive
+        // clearing it and the line above - same pending-queue drain as StartReceive, so such a
+        // subscription is not silently left pumping nothing.
+        List<string> idsToStart = [.. subscriptionIds, .. pendingSubscriptionIds];
+        pendingSubscriptionIds.Clear();
+
+        await Task.WhenAll(idsToStart.Select(id => StartPump(id, cancellationToken))).ConfigureAwait(false);
     }
 }
