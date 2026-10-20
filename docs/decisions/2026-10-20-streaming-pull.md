@@ -2,7 +2,7 @@
 
 ## Context
 
-[Particular/NServiceBus#7997](https://github.com/Particular/NServiceBus/pull/7997) proposes a receiver contract for NServiceBus core with these requirements:
+NServiceBus core documents a [message receiver contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md) for transports. It includes these requirements:
 
 - The receiver enforces concurrency once per receiver, instead of relying on an opaque per-source default.
 - Lease renewal covers messages still waiting for a processing slot as well as messages being processed.
