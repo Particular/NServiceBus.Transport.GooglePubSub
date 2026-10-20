@@ -16,15 +16,9 @@
     <PackageReference Include="NUnit3TestAdapter" Version="6.3.1" />
   </ItemGroup>
 
+  <!-- The log assertion in When_on_error_throws cannot see transport log output. See docs/logging.md. -->
   <ItemGroup>
     <PackageReference Include="NServiceBus.TransportTests.Sources" Version="10.2.9" GeneratePathProperty="true" />
-  </ItemGroup>
-
-  <!-- The log assertion in When_on_error_throws cannot see transport log output. See docs/logging.md. -->
-  <ItemGroup Condition="'$(PkgNServiceBus_TransportTests_Sources)' != ''">
-    <Compile Remove="$(PkgNServiceBus_TransportTests_Sources)\**\When_creating_send_only_transport.cs" />
-    <!-- Temporarily run only a few transport tests while CI/CD is being set up -->
-    <Compile Remove="$(PkgNServiceBus_TransportTests_Sources)\**\When_failure_happens_after_isolated_send.cs" />
   </ItemGroup>
 
   <ItemGroup>
