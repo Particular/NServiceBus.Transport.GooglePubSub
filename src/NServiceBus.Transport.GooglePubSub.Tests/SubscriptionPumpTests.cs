@@ -169,6 +169,45 @@ public class SubscriptionPumpTests
         Assert.That(renewalCompletedBeforeNack, Is.True);
     }
 
+    [Test]
+    public async Task Stop_NacksMessageThatGetsSlotAfterStopStarted()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var handlerCalled = false;
+        var processor = new MessageProcessor(
+            "input",
+            (_, _) =>
+            {
+                handlerCalled = true;
+                return Task.CompletedTask;
+            },
+            (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
+            (_, _, _) => { });
+        using var limiter = new SemaphoreSlim(0, 1);
+        var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, NullLogger.Instance);
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await stream.Responses.Writer.WriteAsync(Response("ack-B", "message-B")).ConfigureAwait(false);
+
+        // The pump reads the second response only after message B is waiting for a slot.
+        await stream.ResponseRead(2).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Registered after B's wait, so it runs first: the stop has started, but B's wait is not canceled yet.
+        _ = PullCancellation(pump).Token.Register(() => limiter.Release());
+
+        await pump.Stop().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(handlerCalled, Is.False, "A message that gets a slot after the stop started should not be processed.");
+            Assert.That(client.ModifiedDeadlines, Has.Some.Matches<(IReadOnlyList<string> AckIds, int Seconds)>(deadline => deadline.Seconds == 0 && deadline.AckIds.Contains("ack-B")));
+            Assert.That(client.Acknowledged, Is.Empty);
+            Assert.That(limiter.CurrentCount, Is.EqualTo(1), "The slot should be released for other pumps.");
+        });
+    }
+
     // Concurrency 1: message A takes the only slot and blocks until released, so message B waits for a slot.
     static async Task<(SubscriptionPump Pump, TaskCompletionSource ReleaseHandlerA)> StartWithMessageWaitingForSlot(FakeSubscriberServiceApiClient client, FakeStream stream, CancellationToken cancellationToken)
     {
@@ -211,6 +250,9 @@ public class SubscriptionPumpTests
         var leases = (IDictionary)typeof(SubscriptionPump).GetField("leases", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump)!;
         return [.. leases.Keys.Cast<string>()];
     }
+
+    static CancellationTokenSource PullCancellation(SubscriptionPump pump) =>
+        (CancellationTokenSource)typeof(SubscriptionPump).GetField("pullCancellation", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump)!;
 
     static async Task WaitUntil(Func<bool> condition, TimeSpan timeout, CancellationToken cancellationToken)
     {

@@ -42,9 +42,6 @@ public class When_stopping_with_message_waiting_for_concurrency_slot : GooglePub
         await Task.Delay(TimeSpan.FromSeconds(2), TestTimeoutCancellationToken);
 
         var stop = receiver.StopReceive();
-
-        // Frees the slot only after the stop has canceled the event's wait for it.
-        await Task.Delay(TimeSpan.FromSeconds(1), TestTimeoutCancellationToken);
         releaseHandler.SetResult();
         await stop;
 

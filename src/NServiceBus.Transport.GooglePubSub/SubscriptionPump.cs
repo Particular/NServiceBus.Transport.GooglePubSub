@@ -176,6 +176,14 @@ sealed partial class SubscriptionPump
             return;
         }
 
+        // CancelAsync cancels the wait on a thread-pool thread, so a slot freed after the stop started can get here first.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            concurrencyLimiter.Release();
+            await Complete(receivedMessage.AckId, ProcessingOutcome.Nack, CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
+
         await ProcessMessage(receivedMessage, processingCancellation.Token).ConfigureAwait(false);
     }
 
