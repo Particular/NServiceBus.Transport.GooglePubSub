@@ -91,7 +91,7 @@ flowchart LR
     CL --> DATA["Data-plane clients<br/>PublisherClient (publish)<br/>SubscriberServiceApiClient (receive)"]
 ```
 
-Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (publishing or receiving messages). Publishing uses `PublisherClient`. Receiving uses the same `SubscriberServiceApiClient` as subscription administration, because the receiver sets the ack deadline of individual messages, which `SubscriberClient` cannot do. All clients go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
+Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (publishing or receiving messages). Publishing uses `PublisherClient`. Receiving uses the same `SubscriberServiceApiClient` as subscription administration; the [StreamingPull decision](decisions/2026-10-20-streaming-pull.md) explains why receiving does not use `SubscriberClient`. All clients go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
 
 ## Credentials and client customization
 
