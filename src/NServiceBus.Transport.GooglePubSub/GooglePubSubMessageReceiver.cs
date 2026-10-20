@@ -37,6 +37,11 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     PushRuntimeSettings? limitations;
     MessageProcessor? processor;
 
+    // Shared by every SubscriptionPump this receiver creates - one limit across all of them, not
+    // one per subscription. Replaced, not resized, whenever concurrency changes, since
+    // SemaphoreSlim's capacity is fixed at construction.
+    SemaphoreSlim? concurrencyLimiter;
+
     public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger)
     {
         Id = id;
@@ -57,6 +62,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
     {
         this.limitations = limitations;
+        concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
         processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction);
         return Task.CompletedTask;
     }
@@ -122,7 +128,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger, settings.MaxAutoLeaseRenewalDuration);
+        var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, concurrencyLimiter!, processor!, logger, settings.MaxAutoLeaseRenewalDuration);
         pump.Start();
 
         return pump;
@@ -139,6 +145,11 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         var subscriptionIds = pumps.Keys.ToArray();
         await StopReceive(cancellationToken).ConfigureAwait(false);
         this.limitations = limitations;
+
+        // Every pump using the old limiter is stopped by now, so it is safe to replace. SemaphoreSlim
+        // cannot be resized in place.
+        concurrencyLimiter!.Dispose();
+        concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
         started = true;
 
         // A Subscribe()/Unsubscribe() call can land while started was false, between StopReceive

@@ -31,6 +31,10 @@ sealed partial class SubscriptionPump
     readonly MessageProcessor processor;
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
+
+    // Owned by the receiver and shared across every SubscriptionPump it creates for this receiver,
+    // so a receiver with several subscriptions (one per event type, plus the input queue) enforces
+    // one concurrency limit across all of them rather than multiplying it per subscription.
     readonly SemaphoreSlim concurrencyLimiter;
     readonly object renewalLock = new();
     readonly ConcurrentDictionary<string, Lease> leases = new(StringComparer.Ordinal);
@@ -43,15 +47,15 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, MessageProcessor processor, ILogger logger, TimeSpan? maxLeaseDuration = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, ILogger logger, TimeSpan? maxLeaseDuration = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
         this.maxConcurrency = maxConcurrency;
+        this.concurrencyLimiter = concurrencyLimiter;
         this.processor = processor;
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
-        concurrencyLimiter = new SemaphoreSlim(maxConcurrency, maxConcurrency);
     }
 
     public void Start()
@@ -82,7 +86,6 @@ sealed partial class SubscriptionPump
         pullCancellation.Dispose();
         processingCancellation.Dispose();
         leaseRenewalCancellation.Dispose();
-        concurrencyLimiter.Dispose();
     }
 
     async Task PullMessages(CancellationToken cancellationToken)
@@ -156,7 +159,7 @@ sealed partial class SubscriptionPump
 
     void StartProcessing(ReceivedMessage receivedMessage)
     {
-        leases[receivedMessage.AckId] = new Lease(DateTimeOffset.UtcNow);
+        leases[receivedMessage.AckId] = new Lease(receivedMessage.Message.MessageId, DateTimeOffset.UtcNow);
 
         var processingTaskId = Interlocked.Increment(ref processingTaskSequence);
         var processingTask = Task.Run(() => ProcessMessage(receivedMessage, processingCancellation.Token), CancellationToken.None);
@@ -253,10 +256,28 @@ sealed partial class SubscriptionPump
     List<string> DueAckIds()
     {
         var now = DateTimeOffset.UtcNow;
-        return leases
-            .Where(entry => entry.Value.RenewAt <= now && now - entry.Value.ReceivedAt < maxLeaseDuration)
-            .Select(entry => entry.Key)
-            .ToList();
+        var dueAckIds = new List<string>();
+
+        foreach (var (ackId, lease) in leases)
+        {
+            if (now - lease.ReceivedAt >= maxLeaseDuration)
+            {
+                if (!lease.RenewalCapLogged)
+                {
+                    lease.RenewalCapLogged = true;
+                    LogLeaseRenewalCapReached(logger, lease.MessageId, maxLeaseDuration, subscriptionName.SubscriptionId);
+                }
+
+                continue;
+            }
+
+            if (lease.RenewAt <= now)
+            {
+                dueAckIds.Add(ackId);
+            }
+        }
+
+        return dueAckIds;
     }
 
     // Never throws, because completions await the running renewal before setting a deadline.
@@ -293,11 +314,15 @@ sealed partial class SubscriptionPump
     static bool IsCancellation(Exception exception, CancellationToken cancellationToken) =>
         cancellationToken.IsCancellationRequested && exception is OperationCanceledException or RpcException { StatusCode: StatusCode.Cancelled };
 
-    sealed class Lease(DateTimeOffset receivedAt)
+    sealed class Lease(string messageId, DateTimeOffset receivedAt)
     {
+        public string MessageId { get; } = messageId;
+
         public DateTimeOffset ReceivedAt { get; } = receivedAt;
 
         public DateTimeOffset RenewAt { get; set; } = receivedAt;
+
+        public bool RenewalCapLogged { get; set; }
     }
 
     [LoggerMessage(LogLevel.Warning, "Pulling from subscription '{SubscriptionId}' failed. Retrying in {Backoff}.")]
@@ -311,4 +336,7 @@ sealed partial class SubscriptionPump
 
     [LoggerMessage(LogLevel.Warning, "Extending the ack deadline of {Count} in-flight messages on subscription '{SubscriptionId}' failed. They may be redelivered while still being processed.")]
     static partial void LogLeaseRenewalFailed(ILogger logger, Exception exception, int count, string subscriptionId);
+
+    [LoggerMessage(LogLevel.Warning, "Stopped extending the ack deadline of message '{MessageId}' on subscription '{SubscriptionId}' because it reached the {MaxLeaseDuration} renewal cap. It may be redelivered while still being processed.")]
+    static partial void LogLeaseRenewalCapReached(ILogger logger, string messageId, TimeSpan maxLeaseDuration, string subscriptionId);
 }
