@@ -180,8 +180,8 @@ sealed partial class SubscriptionPump
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Never started: leave the lease to lapse naturally, the same as a message that was
-            // never pulled from the stream at all.
+            // Never started: release it for redelivery rather than renewing it until in-flight handlers finish.
+            await Complete(receivedMessage.AckId, ProcessingOutcome.Nack, CancellationToken.None).ConfigureAwait(false);
             return;
         }
 
