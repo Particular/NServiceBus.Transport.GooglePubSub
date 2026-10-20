@@ -238,8 +238,7 @@ public class GooglePubSubMessageReceiverTests
         public Channel<StreamingPullResponse> Responses { get; } = Channel.CreateUnbounded<StreamingPullResponse>();
     }
 
-    // WriteAsync/CompleteAsync/MoveNext implement fixed Grpc.Core interface signatures - neither a
-    // CancellationToken parameter nor an optional one is possible here.
+    // WriteAsync, CompleteAsync, and MoveNext implement fixed Grpc.Core signatures without a CancellationToken.
 #pragma warning disable PS0018, PS0003
     sealed class FakeRequestWriter(FakeSubscriberServiceApiClient client, FakeStream stream) : IClientStreamWriter<StreamingPullRequest>
     {

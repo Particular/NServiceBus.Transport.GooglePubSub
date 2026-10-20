@@ -91,8 +91,7 @@ public class SubscriptionPumpTests
         pump.Start();
         await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-        // Pub/Sub periodically closes a StreamingPull connection on its own; the pump must treat the
-        // response stream simply ending as a normal reconnect, not a failure requiring backoff.
+        // Simulates Pub/Sub's periodic close of a StreamingPull connection.
         firstStream.Responses.Writer.TryComplete();
 
         var secondRequest = await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -249,8 +248,7 @@ public class SubscriptionPumpTests
         TaskCompletionSource ResponseReadSignal(int count) => responseReads.GetOrAdd(count, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 
-    // WriteAsync/CompleteAsync/MoveNext implement fixed Grpc.Core interface signatures - neither a
-    // CancellationToken parameter nor an optional one is possible here.
+    // WriteAsync, CompleteAsync, and MoveNext implement fixed Grpc.Core signatures without a CancellationToken.
 #pragma warning disable PS0018, PS0003
     sealed class FakeRequestWriter(Channel<StreamingPullRequest> requests) : IClientStreamWriter<StreamingPullRequest>
     {
@@ -300,10 +298,7 @@ public class SubscriptionPumpTests
 
         public override AsyncDuplexStreamingCall<StreamingPullRequest, StreamingPullResponse> GrpcCall { get; }
 
-        // BidirectionalStreamingBase's own WriteAsync/GetResponseStream default implementations throw
-        // NotImplementedException - only GetResponseStream() is actually implemented (via GrpcCall).
-        // WriteAsync must be overridden to route through GrpcCall.RequestStream directly; real request
-        // buffering isn't needed for these tests.
+        // BidirectionalStreamingBase.WriteAsync throws NotImplementedException by default.
         public override Task WriteAsync(StreamingPullRequest message) => GrpcCall.RequestStream.WriteAsync(message);
     }
 

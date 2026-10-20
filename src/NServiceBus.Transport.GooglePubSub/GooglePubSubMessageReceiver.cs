@@ -26,10 +26,8 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     // id - GetOrAdd makes only one of them actually build and start it.
     readonly ConcurrentDictionary<string, Lazy<Task<SubscriptionPump>>> pumps = new(StringComparer.Ordinal);
 
-    // Subscribe/Unsubscribe can run at any time, including while StopReceive or ChangeConcurrency
-    // waits for in-flight handlers. stateLock makes checking running and registering or removing
-    // a pump one step, and is never held across an await. subscriptionIds is the set of event
-    // subscriptions the endpoint currently wants, so every (re)start pumps exactly that set.
+    // Subscribe/Unsubscribe can run during StopReceive or ChangeConcurrency. stateLock makes checking
+    // running and changing pumps atomic, and is never held across an await.
     readonly object stateLock = new();
     readonly HashSet<string> subscriptionIds = new(StringComparer.Ordinal);
     // Pumps an Unsubscribe call is still draining, so StopReceive waits for them too.
@@ -39,11 +37,8 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     PushRuntimeSettings? limitations;
     MessageProcessor? processor;
 
-    // Shared by every SubscriptionPump this receiver creates - one limit across all of them, not
-    // one per subscription. Replaced, not resized, whenever concurrency changes, since
-    // SemaphoreSlim's capacity is fixed at construction. Never disposed: a pump being drained by
-    // Unsubscribe can still release the old one, and SemaphoreSlim only owns a wait handle when
-    // AvailableWaitHandle is used.
+    // Replaced on every concurrency change. Never disposed, because a pump that Unsubscribe is
+    // draining can still release the old one, and no wait handle is allocated.
     SemaphoreSlim? concurrencyLimiter;
 
     public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger)
@@ -150,10 +145,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         }
         catch
         {
-            // A faulted build (e.g. the subscription's retention is too short) must not permanently
-            // poison this subscription id - remove it, if it is still the entry that faulted, so the
-            // next Subscribe() call gets to try again. Same retry-on-failure approach as
-            // PubSubClientFactory's admin-client cache.
+            // Remove the faulted entry, if it is still this one, so the next Subscribe call retries.
             pumps.TryRemove(KeyValuePair.Create(subscriptionId, lazyPump));
             throw;
         }

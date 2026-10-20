@@ -37,9 +37,7 @@ sealed partial class SubscriptionPump
     // pump's lifetime; a new pump (and client ID) is created on every ChangeConcurrency/restart.
     readonly string clientId = Guid.NewGuid().ToString();
 
-    // Owned by the receiver and shared across every SubscriptionPump it creates for this receiver,
-    // so a receiver with several subscriptions (one per event type, plus the input queue) enforces
-    // one concurrency limit across all of them rather than multiplying it per subscription.
+    // Owned by the receiver and shared by all its pumps, so one limit covers every subscription.
     readonly SemaphoreSlim concurrencyLimiter;
     readonly object renewalLock = new();
     readonly ConcurrentDictionary<string, Lease> leases = new(StringComparer.Ordinal);
@@ -125,17 +123,13 @@ sealed partial class SubscriptionPump
         }
     }
 
-    // Pub/Sub periodically closes a StreamingPull connection on its own to avoid a long-running
-    // sticky connection; that is a normal return from this method, not a failure, and the caller
-    // reconnects immediately (backoff reset to zero) rather than waiting.
+    // Returns normally when Pub/Sub closes the stream periodically; the caller reconnects without backoff.
     async Task RunStream(CancellationToken cancellationToken)
     {
         using var stream = client.StreamingPull(CallSettings.FromCancellationToken(cancellationToken));
 
-        // The only request this pump ever writes: flow control (MaxOutstandingMessages) caps what
-        // the service pushes at what this pump can actually process, so prefetching never runs far
-        // ahead of maxConcurrency. Ack and ModifyAckDeadline stay on their own unary RPCs below and
-        // in Complete/RenewDueLeases, which Pub/Sub documents as a supported pairing with StreamingPull.
+        // The only request written to the stream. Completion and renewal use unary RPCs; see
+        // docs/decisions/2026-10-20-streaming-pull.md.
         await stream.WriteAsync(new StreamingPullRequest
         {
             SubscriptionAsSubscriptionName = subscriptionName,
@@ -148,8 +142,7 @@ sealed partial class SubscriptionPump
         {
             foreach (var receivedMessage in response.ReceivedMessages)
             {
-                // Tracked from the moment of receipt, not from when a concurrency slot frees up, so
-                // a message waiting for a slot still has its lease renewed. See StartProcessing/WaitForSlotAndProcess.
+                // Tracked from receipt, so a message waiting for a concurrency slot still has its lease renewed.
                 leases[receivedMessage.AckId] = new Lease(receivedMessage.Message.MessageId, DateTimeOffset.UtcNow);
                 StartProcessing(receivedMessage);
             }
@@ -168,10 +161,8 @@ sealed partial class SubscriptionPump
             TaskScheduler.Default);
     }
 
-    // Waits for a concurrency slot separately from receipt, because the stream can push a message
-    // before one is free. Gated on pullCancellation, not processingCancellation: stopping must not
-    // start new OnMessage invocations for messages still waiting here, even during a graceful stop
-    // where already-running invocations are allowed to finish.
+    // Waits on pullCancellation, not processingCancellation, so a stop never starts OnMessage for a
+    // waiting message, even while a graceful stop lets running handlers finish.
     async Task WaitForSlotAndProcess(ReceivedMessage receivedMessage, CancellationToken cancellationToken)
     {
         try
