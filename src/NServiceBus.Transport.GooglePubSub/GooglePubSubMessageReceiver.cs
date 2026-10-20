@@ -16,11 +16,6 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly Action<string, Exception, CancellationToken> criticalErrorAction;
     readonly PubSubClientFactory factory;
     readonly ILogger logger;
-    readonly SubscriptionRetentionPolicy retentionPolicy;
-
-    // In-memory failure counting for now, same approach as the SQL Server/PostgreSQL and MSMQ transports
-    // TODO look at alternatives ((delivery_attempt + dead-letter topic)) as it's imprecise when scaled out across instances.
-    readonly RetryStateTracker retryState = new();
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
     // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
@@ -42,7 +37,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     PushRuntimeSettings? limitations;
     MessageProcessor? processor;
 
-    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger, string errorQueue, IMessageDispatcher dispatcher)
+    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger)
     {
         Id = id;
         ReceiveAddress = receiveAddress;
@@ -50,7 +45,6 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.criticalErrorAction = criticalErrorAction;
         this.factory = factory;
         this.logger = logger;
-        retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, dispatcher, logger, TimeProvider.System);
         Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
@@ -63,7 +57,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
     {
         this.limitations = limitations;
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, retryState, retentionPolicy);
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction);
         return Task.CompletedTask;
     }
 
@@ -127,14 +121,6 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
-
-        if (!retentionPolicy.IsConfigured(subscriptionId))
-        {
-            // Retention is read once per subscription id and cached, not continuously - ChangeConcurrency
-            // restarts every existing pump, so this avoids a redundant GetSubscriptionAsync RPC on every restart.
-            var subscription = await client.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
-            retentionPolicy.Configure(subscriptionId, subscription);
-        }
 
         var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger);
         pump.Start();

@@ -54,18 +54,6 @@ The capture boundary applies only to `GooglePubSubTransportOptions`. Configure t
 
 See Microsoft's [options pattern guidance](https://learn.microsoft.com/en-us/dotnet/core/extensions/options) and [guidance for library authors](https://learn.microsoft.com/en-us/dotnet/core/extensions/options-library-authors) for binding and DI registration.
 
-## Subscription retention
-
-Every receiving subscription must have message retention greater than 24 hours. The installer creates subscriptions with seven-day retention. Existing subscriptions are not modified.
-
-Before starting each subscription pump, the transport reads `MessageRetentionDuration` with `GetSubscription`. This includes externally provisioned subscriptions and event subscriptions added at runtime. The receiving identity needs `pubsub.subscriptions.get`, even when installers are disabled. Missing or insufficient retention prevents the pump from starting.
-
-Pub/Sub measures retention from publish time. Before scheduling a delayed retry, the transport checks the message's `PublishTime` against the subscription's retention. The remaining time must exceed the retry delay, rounded up to whole seconds, plus a 30-second safety margin. Otherwise, the transport moves the message to the error queue.
-
-The 24-hour minimum is an operational requirement, not a hard limit on total retry lifetime. The transport validates subscription retention, without relying on any longer topic retention. It reads the setting when a pump starts and does not monitor external changes while that pump runs. Long outages or a reduction in retention can still cause expiration.
-
-See [Pub/Sub subscription retention](https://cloud.google.com/pubsub/docs/reference/rest/v1/projects.subscriptions#Subscription) and the [delayed retries decision](decisions/2026-10-15-delayed-retries-ack-deadline.md).
-
 ## Connection model
 
 A service endpoint is a network address (host:port) that a gRPC client connects to, for example `pubsub.googleapis.com:443`, or a regional one like `us-central1-pubsub.googleapis.com:443`.
@@ -102,7 +90,7 @@ flowchart LR
     CL --> DATA["Data-plane clients<br/>PublisherClient (publish)<br/>SubscriberServiceApiClient (receive)"]
 ```
 
-Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (publishing or receiving messages). Publishing uses `PublisherClient`. Receiving uses the same `SubscriberServiceApiClient` as subscription administration, because the receiver sets the ack deadline of individual messages, which `SubscriberClient` cannot do. See [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md). All clients go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
+Pub/Sub separates **administration** (creating and deleting topics and subscriptions) from **data-plane operations** (publishing or receiving messages). Publishing uses `PublisherClient`. Receiving uses the same `SubscriberServiceApiClient` as subscription administration, because the receiver sets the ack deadline of individual messages, which `SubscriberClient` cannot do. All clients go through the same `ApplyCommonTransportSettings`/`BuildAsync` path in `PubSubClientFactory`, so one `ServiceEndpoint` setting applies consistently to every client the transport builds, administration and data-plane alike.
 
 ## Credentials and client customization
 

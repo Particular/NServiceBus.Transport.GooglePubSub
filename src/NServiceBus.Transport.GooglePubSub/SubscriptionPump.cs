@@ -209,7 +209,7 @@ sealed partial class SubscriptionPump
             }
 
             // The lease was removed above, so later renewals skip it. Waiting for the running renewal
-            // ensures it cannot overwrite this deadline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
+            // ensures it cannot overwrite this deadline.
             Task runningRenewal;
             lock (renewalLock)
             {

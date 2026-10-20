@@ -15,13 +15,11 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
-- [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, and which subscription retention it requires
+- [Transport configuration](configuration.md) — which settings support configuration binding and when the transport captures them
 - [Logging](logging.md) — where the transport gets its logger
 - [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
 - [Exactly-once delivery](decisions/2026-10-14-exactly-once-delivery.md) — why the transport does not expose Pub/Sub's exactly-once delivery setting
 - [Share one service endpoint between publisher and subscriber clients](decisions/2026-10-15-shared-service-endpoint.md) — why `ServiceEndpoint` is a single transport-wide setting rather than one per direction
-- [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md) — why delayed retries are limited to 600 seconds, why delayed sends and saga timeouts throw, and why the receiver uses `SubscriberServiceApiClient`
-- [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
 
 ## Decisions and rationale

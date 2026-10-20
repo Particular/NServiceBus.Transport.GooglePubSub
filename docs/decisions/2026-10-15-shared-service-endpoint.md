@@ -4,7 +4,7 @@
 
 `GooglePubSubTransportOptions.ServiceEndpoint` sets the network address every Google Cloud client the transport builds connects to. `PubSubClientFactory.ApplyCommonTransportSettings` applies it to `PublisherServiceApiClient` for topic administration, `SubscriberServiceApiClient` for subscription administration and receiving, and `PublisherClient` for publishing. See the [connection model](../configuration.md#connection-model) for how these fit together. There is no separate setting for publish-side and subscribe-side connections.
 
-Receiving uses `SubscriberServiceApiClient` to set per-message ack deadlines. See [Delay retries by setting the ack deadline of the received message](2026-10-15-delayed-retries-ack-deadline.md).
+Receiving uses `SubscriberServiceApiClient` to set per-message ack deadlines, which the high-level `SubscriberClient` cannot do.
 
 Pub/Sub offers both a global endpoint and per-region locational endpoints. A locational endpoint pins a client to a single region; see [Pub/Sub endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#pubsub_endpoints) and the [list of locational endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#list_of_locational_endpoints). The one Pub/Sub feature whose correctness depends on which endpoint a client uses is exactly-once delivery. Its guarantee only holds when the subscriber connects in the same region as the subscription, as recorded in [`2026-10-14-exactly-once-delivery.md`](2026-10-14-exactly-once-delivery.md). This transport does not support that feature. No client it builds has a correctness reason to prefer one region over another.
 

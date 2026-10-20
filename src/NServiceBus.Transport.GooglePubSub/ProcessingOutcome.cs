@@ -8,8 +8,6 @@ readonly record struct ProcessingOutcome(ProcessingResult Result, int AckDeadlin
     public static ProcessingOutcome Ack { get; } = new(ProcessingResult.Ack, 0);
 
     public static ProcessingOutcome Nack { get; } = new(ProcessingResult.ModifyAckDeadline, 0);
-
-    public static ProcessingOutcome RedeliverAfter(int seconds) => new(ProcessingResult.ModifyAckDeadline, seconds);
 }
 
 enum ProcessingResult

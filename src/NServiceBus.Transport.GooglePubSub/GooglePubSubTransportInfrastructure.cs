@@ -50,9 +50,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
                 topology,
                 hostSettings.SetupInfrastructure,
                 factory,
-                receiverLogger,
-                receiveSetting.ErrorQueue,
-                dispatcher);
+                receiverLogger);
         }
 
         Receivers = receiverMap;
