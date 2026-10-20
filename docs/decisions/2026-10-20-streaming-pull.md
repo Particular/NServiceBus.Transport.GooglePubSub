@@ -32,6 +32,68 @@ Move subscription receiving off `SubscriberClient` onto `SubscriberServiceApiCli
 - Acknowledge and ack-deadline renewal use the unary `Acknowledge`/`ModifyAckDeadline` RPCs, in [`Complete`](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/blob/a83fd40d7005942397c0f41fd209cc924b75bbc1/src/NServiceBus.Transport.GooglePubSub/SubscriptionPump.cs#L221-L248) and [`RenewDueLeases`](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/blob/a83fd40d7005942397c0f41fd209cc924b75bbc1/src/NServiceBus.Transport.GooglePubSub/SubscriptionPump.cs#L301-L329) respectively, rather than the stream's own `AckIds`/`ModifyDeadlineAckIds` fields.
 - The response stream ending is handled by [a reconnect loop](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/blob/a83fd40d7005942397c0f41fd209cc924b75bbc1/src/NServiceBus.Transport.GooglePubSub/SubscriptionPump.cs#L96-L126): a clean end of the stream (Google's periodic close) resets backoff to zero and reconnects immediately; an exception backs off exponentially, capped at 30 seconds, and logs a warning.
 
+Concurrency gating and lease renewal are two separate mechanisms running independently against the same `leases` dictionary, which is easy to lose track of in prose. The two diagrams below trace each one on its own.
+
+**Concurrency gating for one message**, from the moment it arrives on the stream to completion:
+
+```mermaid
+sequenceDiagram
+    participant PS as Pub/Sub service
+    participant RS as RunStream
+    participant L as leases dictionary
+    participant CL as concurrencyLimiter (SemaphoreSlim)
+    participant WS as WaitForSlotAndProcess
+    participant PM as ProcessMessage
+    participant MP as MessageProcessor
+    participant API as SubscriberServiceApiClient
+
+    PS->>RS: StreamingPullResponse (message, ackId)
+    RS->>L: record lease (ReceivedAt = now)
+    RS->>WS: start processing (fire-and-forget)
+    Note over RS: RunStream's own loop moves on immediately -<br/>it does not wait for WaitForSlotAndProcess
+    WS->>CL: WaitAsync(pullCancellation.Token)
+    alt slot acquired
+        CL-->>WS: slot granted
+        WS->>PM: process(message)
+        PM->>MP: Process(message)
+        MP-->>PM: outcome (Ack / Nack)
+        PM->>API: Acknowledge or ModifyAckDeadline
+        PM->>L: remove lease
+        PM->>CL: Release()
+    else pump stopping (pullCancellation canceled)
+        CL-->>WS: OperationCanceledException
+        WS-->>WS: return - lease is left to lapse naturally
+    end
+```
+
+The lease is recorded before the slot wait, not after, which is why a message still queued behind a full `concurrencyLimiter` keeps its ack deadline renewed by the independent loop below instead of expiring while it waits.
+
+**Lease renewal**, running on its own timer regardless of what the pump above is doing:
+
+```mermaid
+sequenceDiagram
+    participant T as PeriodicTimer (5s)
+    participant RL as RenewLeases
+    participant L as leases dictionary
+    participant API as SubscriberServiceApiClient
+
+    loop every 5 seconds
+        T->>RL: tick
+        RL->>L: DueAckIds() - inspect every lease
+        alt lease age >= MaxAutoLeaseRenewalDuration
+            RL->>RL: log warning once, stop renewing this message
+        else RenewAt <= now
+            RL->>API: ModifyAckDeadline(ackId, LeaseExtensionSeconds)
+            API-->>RL: success
+            RL->>L: RenewAt = now + LeaseRenewalMargin (30s)
+        else not yet due
+            RL->>RL: skip until next tick
+        end
+    end
+```
+
+A lease that reaches the `MaxAutoLeaseRenewalDuration` cap is simply dropped from renewal, logged once; it is not force-completed, so Pub/Sub may redeliver it once the current deadline expires while the handler is still running.
+
 Implemented in [pull request #24](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/24).
 
 ## Consequences
