@@ -28,6 +28,13 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
 
+## Upstream contracts
+
+- [NServiceBus: message receivers](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md) — what core expects from `GooglePubSubMessageReceiver` for concurrency, stopping, cancellation, and long-running handlers
+- [NServiceBus: logging](https://github.com/Particular/NServiceBus/blob/master/docs/logging.md) — when core guarantees an `ILoggerFactory`, and how components should log
+- [NServiceBus: trimming and Native AOT](https://github.com/Particular/NServiceBus/blob/master/docs/trimming-and-aot.md) — when the transport may claim trimming and Native AOT compatibility, and which analyzers to enable otherwise
+- [NServiceBus: for downstream components](https://github.com/Particular/NServiceBus/blob/master/docs/README.md#for-downstream-components) — every contract core documents for transports, persisters, and serializers
+
 ## Decisions and rationale
 
 - [Architecture and design decisions](decisions/)
