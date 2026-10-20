@@ -12,7 +12,8 @@ using Grpc.Core;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
-/// Pulls messages from one subscription and completes each one with Acknowledge or ModifyAckDeadline.
+/// Receives messages from one subscription over a StreamingPull connection and completes each one
+/// with Acknowledge or ModifyAckDeadline.
 /// </summary>
 sealed partial class SubscriptionPump
 {
@@ -21,7 +22,7 @@ sealed partial class SubscriptionPump
     static readonly TimeSpan LeaseRenewalInterval = TimeSpan.FromSeconds(5);
     static readonly TimeSpan LeaseRenewalMargin = TimeSpan.FromSeconds(30);
     static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
-    static readonly TimeSpan MaxPullBackoff = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(30);
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
 
@@ -31,6 +32,10 @@ sealed partial class SubscriptionPump
     readonly MessageProcessor processor;
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
+
+    // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
+    // pump's lifetime; a new pump (and client ID) is created on every ChangeConcurrency/restart.
+    readonly string clientId = Guid.NewGuid().ToString();
 
     // Owned by the receiver and shared across every SubscriptionPump it creates for this receiver,
     // so a receiver with several subscriptions (one per event type, plus the input queue) enforces
@@ -96,7 +101,7 @@ sealed partial class SubscriptionPump
         {
             try
             {
-                await PullOnce(cancellationToken).ConfigureAwait(false);
+                await RunStream(cancellationToken).ConfigureAwait(false);
                 backoff = TimeSpan.Zero;
             }
             catch (Exception ex) when (IsCancellation(ex, cancellationToken))
@@ -105,8 +110,8 @@ sealed partial class SubscriptionPump
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxPullBackoff.Ticks));
-                LogPullFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
+                backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxReconnectBackoff.Ticks));
+                LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
 
                 try
                 {
@@ -120,55 +125,67 @@ sealed partial class SubscriptionPump
         }
     }
 
-    // Pull uses the default call settings. A short client-side deadline can cancel a Pull after the
-    // service has handed it a message, which then stays invisible until its ack deadline expires.
-    async Task PullOnce(CancellationToken cancellationToken)
+    // Pub/Sub periodically closes a StreamingPull connection on its own to avoid a long-running
+    // sticky connection; that is a normal return from this method, not a failure, and the caller
+    // reconnects immediately (backoff reset to zero) rather than waiting.
+    async Task RunStream(CancellationToken cancellationToken)
     {
-        await concurrencyLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var stream = client.StreamingPull(CallSettings.FromCancellationToken(cancellationToken));
 
-        var reservedSlots = 1;
-        var startedSlots = 0;
-        try
+        // The only request this pump ever writes: flow control (MaxOutstandingMessages) caps what
+        // the service pushes at what this pump can actually process, so prefetching never runs far
+        // ahead of maxConcurrency. Ack and ModifyAckDeadline stay on their own unary RPCs below and
+        // in Complete/RenewDueLeases, which Pub/Sub documents as a supported pairing with StreamingPull.
+        await stream.WriteAsync(new StreamingPullRequest
         {
-            while (reservedSlots < maxConcurrency && concurrencyLimiter.Wait(0, CancellationToken.None))
-            {
-                reservedSlots++;
-            }
+            SubscriptionAsSubscriptionName = subscriptionName,
+            StreamAckDeadlineSeconds = LeaseExtensionSeconds,
+            ClientId = clientId,
+            MaxOutstandingMessages = maxConcurrency
+        }).ConfigureAwait(false);
 
-            var request = new PullRequest
-            {
-                SubscriptionAsSubscriptionName = subscriptionName,
-                MaxMessages = reservedSlots
-            };
-            var response = await client.PullAsync(request, CallSettings.FromCancellationToken(cancellationToken)).ConfigureAwait(false);
-
+        await foreach (var response in stream.GetResponseStream().WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
             foreach (var receivedMessage in response.ReceivedMessages)
             {
+                // Tracked from the moment of receipt, not from when a concurrency slot frees up, so
+                // a message waiting for a slot still has its lease renewed. See StartProcessing/WaitForSlotAndProcess.
+                leases[receivedMessage.AckId] = new Lease(receivedMessage.Message.MessageId, DateTimeOffset.UtcNow);
                 StartProcessing(receivedMessage);
-                startedSlots++;
-            }
-        }
-        finally
-        {
-            if (reservedSlots > startedSlots)
-            {
-                concurrencyLimiter.Release(reservedSlots - startedSlots);
             }
         }
     }
 
     void StartProcessing(ReceivedMessage receivedMessage)
     {
-        leases[receivedMessage.AckId] = new Lease(receivedMessage.Message.MessageId, DateTimeOffset.UtcNow);
-
         var processingTaskId = Interlocked.Increment(ref processingTaskSequence);
-        var processingTask = Task.Run(() => ProcessMessage(receivedMessage, processingCancellation.Token), CancellationToken.None);
+        var processingTask = WaitForSlotAndProcess(receivedMessage, pullCancellation.Token);
         processingTasks.TryAdd(processingTaskId, processingTask);
         _ = processingTask.ContinueWith(
             _ => processingTasks.TryRemove(processingTaskId, out Task? _),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+    }
+
+    // Waits for a concurrency slot separately from receipt, because the stream can push a message
+    // before one is free. Gated on pullCancellation, not processingCancellation: stopping must not
+    // start new OnMessage invocations for messages still waiting here, even during a graceful stop
+    // where already-running invocations are allowed to finish.
+    async Task WaitForSlotAndProcess(ReceivedMessage receivedMessage, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await concurrencyLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Never started: leave the lease to lapse naturally, the same as a message that was
+            // never pulled from the stream at all.
+            return;
+        }
+
+        await ProcessMessage(receivedMessage, processingCancellation.Token).ConfigureAwait(false);
     }
 
     async Task ProcessMessage(ReceivedMessage receivedMessage, CancellationToken cancellationToken)
@@ -325,8 +342,8 @@ sealed partial class SubscriptionPump
         public bool RenewalCapLogged { get; set; }
     }
 
-    [LoggerMessage(LogLevel.Warning, "Pulling from subscription '{SubscriptionId}' failed. Retrying in {Backoff}.")]
-    static partial void LogPullFailed(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
+    [LoggerMessage(LogLevel.Warning, "The StreamingPull connection to subscription '{SubscriptionId}' failed. Reconnecting in {Backoff}.")]
+    static partial void LogStreamFailed(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
 
     [LoggerMessage(LogLevel.Error, "Processing message '{MessageId}' from subscription '{SubscriptionId}' failed unexpectedly. The message will be redelivered.")]
     static partial void LogProcessingFailed(ILogger logger, Exception exception, string messageId, string subscriptionId);
