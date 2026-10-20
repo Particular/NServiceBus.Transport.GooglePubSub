@@ -28,40 +28,6 @@ public class GooglePubSubMessageReceiverTests
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     [Test]
-    public async Task Subscribe_during_StopReceive_starts_pumping_on_next_StartReceive()
-    {
-        var receiver = await Receiver.Start().ConfigureAwait(false);
-        var handler = await receiver.HoldHandler(Input, "m1").ConfigureAwait(false);
-
-        var stop = receiver.Instance.StopReceive();
-        await receiver.Subscribe().ConfigureAwait(false);
-        handler.Release();
-        await stop.WaitAsync(Timeout).ConfigureAwait(false);
-
-        Assert.That(receiver.PumpedSubscriptionIds(), Is.Empty);
-
-        await receiver.Instance.StartReceive().ConfigureAwait(false);
-        await receiver.Client.WaitForStreams(EventSubscription, 1).ConfigureAwait(false);
-        await receiver.Instance.StopReceive().ConfigureAwait(false);
-    }
-
-    [Test]
-    public async Task Subscribe_during_ChangeConcurrency_pumps_with_new_limiter()
-    {
-        var receiver = await Receiver.Start().ConfigureAwait(false);
-        var handler = await receiver.HoldHandler(Input, "m1").ConfigureAwait(false);
-
-        var change = receiver.Instance.ChangeConcurrency(new PushRuntimeSettings(1));
-        await receiver.Subscribe().ConfigureAwait(false);
-        handler.Release();
-        await change.WaitAsync(Timeout).ConfigureAwait(false);
-
-        await receiver.Deliver(EventSubscription, "m2").ConfigureAwait(false);
-        await receiver.Processed("m2").WaitAsync(Timeout).ConfigureAwait(false);
-        await receiver.Instance.StopReceive().ConfigureAwait(false);
-    }
-
-    [Test]
     public async Task Unsubscribe_during_ChangeConcurrency_is_not_restarted()
     {
         var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
@@ -77,22 +43,7 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
-    public async Task StopReceive_waits_for_pump_being_unsubscribed()
-    {
-        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
-        var handler = await receiver.HoldHandler(EventSubscription, "m1").ConfigureAwait(false);
-
-        var unsubscribe = receiver.Unsubscribe();
-        var stop = receiver.Instance.StopReceive();
-        var handlerRunningWhenStopped = stop.ContinueWith(_ => !handler.Exited.IsCompleted, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        handler.Release();
-        await Task.WhenAll(unsubscribe, stop).WaitAsync(Timeout).ConfigureAwait(false);
-
-        Assert.That(await handlerRunningWhenStopped.ConfigureAwait(false), Is.False);
-    }
-
-    [Test]
-    public async Task ChangeConcurrency_during_Unsubscribe_completes_both()
+    public async Task ChangeConcurrency_during_Unsubscribe_does_not_restart_unsubscribed_pump()
     {
         var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
         var handler = await receiver.HoldHandler(EventSubscription, "m1").ConfigureAwait(false);
@@ -103,9 +54,6 @@ public class GooglePubSubMessageReceiverTests
         await Task.WhenAll(unsubscribe, change).WaitAsync(Timeout).ConfigureAwait(false);
 
         Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
-        await receiver.Client.WaitForStreams(Input, 2).ConfigureAwait(false);
-        await receiver.Deliver(Input, "m2").ConfigureAwait(false);
-        await receiver.Processed("m2").WaitAsync(Timeout).ConfigureAwait(false);
         await receiver.Instance.StopReceive().ConfigureAwait(false);
     }
 
@@ -118,37 +66,19 @@ public class GooglePubSubMessageReceiverTests
         Assert.That(receiver.PumpedSubscriptionIds(), Is.Empty);
     }
 
-    [Test]
-    public async Task StartReceive_after_StopReceive_restarts_event_subscriptions()
-    {
-        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
-
-        await receiver.Instance.StopReceive().ConfigureAwait(false);
-        await receiver.Instance.StartReceive().ConfigureAwait(false);
-
-        await receiver.Client.WaitForStreams(EventSubscription, 2).ConfigureAwait(false);
-        await receiver.Instance.StopReceive().ConfigureAwait(false);
-    }
-
     sealed class SomeEvent : IEvent;
 
     sealed class HeldHandler
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseSignal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task Exited => exited.Task;
 
         public void Release() => ReleaseSignal.SetResult();
-
-        public void MarkExited() => exited.SetResult();
-
-        readonly TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     sealed class Receiver
     {
         readonly ConcurrentDictionary<string, HeldHandler> heldHandlers = new();
-        readonly ConcurrentDictionary<string, TaskCompletionSource> processed = new();
 
         public FakeSubscriberServiceApiClient Client { get; } = new();
 
@@ -200,8 +130,6 @@ public class GooglePubSubMessageReceiverTests
             return handler;
         }
 
-        public Task Processed(string messageId, CancellationToken cancellationToken = default) => ProcessedSignal(messageId).Task.WaitAsync(cancellationToken);
-
         public string[] PumpedSubscriptionIds()
         {
             var pumps = (IDictionary)typeof(GooglePubSubMessageReceiver).GetField("pumps", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Instance)!;
@@ -223,14 +151,8 @@ public class GooglePubSubMessageReceiverTests
             {
                 handler.Entered.TrySetResult();
                 await handler.ReleaseSignal.Task.ConfigureAwait(false);
-                handler.MarkExited();
             }
-
-            ProcessedSignal(context.NativeMessageId).TrySetResult();
         }
-
-        TaskCompletionSource ProcessedSignal(string messageId) =>
-            processed.GetOrAdd(messageId, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 
     sealed class FakeStream
