@@ -20,7 +20,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, CancellationToken cancellationToken = default)
     {
-        var receivedHeaders = new Dictionary<string, string>(message.Attributes);
+        var receivedHeaders = PubSubMessageHeaders.Read(message);
         var headers = new Dictionary<string, string>(receivedHeaders);
         var body = message.Data.Memory;
         var transportTransaction = new TransportTransaction();

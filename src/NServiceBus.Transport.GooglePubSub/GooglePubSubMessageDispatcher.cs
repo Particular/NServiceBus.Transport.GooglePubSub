@@ -98,11 +98,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
             Data = ByteString.CopyFrom(operation.Message.Body.Span)
         };
 
-        foreach (var header in operation.Message.Headers)
-        {
-            // Pub/Sub limits each attribute value to 1 KB. The transport does not yet handle larger headers.
-            pubSubMessage.Attributes[header.Key] = header.Value;
-        }
+        PubSubMessageHeaders.Write(operation.Message.Headers, pubSubMessage);
 
         return pubSubMessage;
     }
