@@ -26,20 +26,24 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     // id - GetOrAdd makes only one of them actually build and start it.
     readonly ConcurrentDictionary<string, Lazy<Task<SubscriptionPump>>> pumps = new(StringComparer.Ordinal);
 
-    // SubscribeAll (triggered by the pipeline's auto-subscribe step) can run before StartReceive is
-    // called by the host - subscriptions requested at that point are recorded here and only start
-    // pumping once StartReceive actually runs. Once started, AddSubscriptionPump/StopSubscriptionPump
-    // take effect immediately (covers the rarer case of an endpoint calling Subscribe/Unsubscribe
-    // at runtime, after the receiver is already up).
-    readonly ConcurrentBag<string> pendingSubscriptionIds = [];
-    volatile bool started;
+    // Subscribe/Unsubscribe can run at any time, including while StopReceive or ChangeConcurrency
+    // waits for in-flight handlers. stateLock makes checking running and registering or removing
+    // a pump one step, and is never held across an await. subscriptionIds is the set of event
+    // subscriptions the endpoint currently wants, so every (re)start pumps exactly that set.
+    readonly object stateLock = new();
+    readonly HashSet<string> subscriptionIds = new(StringComparer.Ordinal);
+    // Pumps an Unsubscribe call is still draining, so StopReceive waits for them too.
+    readonly List<Task> unsubscribeStops = [];
+    bool running;
 
     PushRuntimeSettings? limitations;
     MessageProcessor? processor;
 
     // Shared by every SubscriptionPump this receiver creates - one limit across all of them, not
     // one per subscription. Replaced, not resized, whenever concurrency changes, since
-    // SemaphoreSlim's capacity is fixed at construction.
+    // SemaphoreSlim's capacity is fixed at construction. Never disposed: a pump being drained by
+    // Unsubscribe can still release the old one, and SemaphoreSlim only owns a wait handle when
+    // AvailableWaitHandle is used.
     SemaphoreSlim? concurrencyLimiter;
 
     public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger)
@@ -67,46 +71,78 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         return Task.CompletedTask;
     }
 
-    public async Task StartReceive(CancellationToken cancellationToken = default)
+    public Task StartReceive(CancellationToken cancellationToken = default) => StartPumps(cancellationToken);
+
+    Task StartPumps(CancellationToken cancellationToken)
     {
-        started = true;
+        Task[] starts;
+        lock (stateLock)
+        {
+            running = true;
+            starts = [StartPump(ReceiveAddress, cancellationToken), .. subscriptionIds.Select(id => StartPump(id, cancellationToken))];
+        }
 
-        List<string> subscriptionIds = [ReceiveAddress, .. pendingSubscriptionIds];
-        pendingSubscriptionIds.Clear();
-
-        await Task.WhenAll(subscriptionIds.Select(id => StartPump(id, cancellationToken))).ConfigureAwait(false);
+        return Task.WhenAll(starts);
     }
 
     /// <summary>
-    /// Starts pumping the given subscription if the receiver is already running, otherwise records
-    /// it to be started once <see cref="StartReceive"/> runs. Called by the subscription manager.
+    /// Records the subscription and starts pumping it if the receiver is running; otherwise the
+    /// next <see cref="StartReceive"/> or <see cref="ChangeConcurrency"/> starts it. Called by the subscription manager.
     /// </summary>
     internal Task AddSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
     {
-        if (!started)
+        lock (stateLock)
         {
-            pendingSubscriptionIds.Add(subscriptionId);
-            return Task.CompletedTask;
+            subscriptionIds.Add(subscriptionId);
+            return running ? StartPump(subscriptionId, cancellationToken) : Task.CompletedTask;
         }
-
-        return StartPump(subscriptionId, cancellationToken);
     }
 
     /// <summary>
-    /// Stops pumping the given subscription, if it's currently running. Called by the subscription manager.
+    /// Forgets the subscription and stops pumping it, if it's currently running. Called by the subscription manager.
     /// </summary>
-    internal async Task StopSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
+    internal Task StopSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
     {
-        if (pumps.TryRemove(subscriptionId, out var lazyPump))
+        lock (stateLock)
         {
-            var pump = await lazyPump.Value.ConfigureAwait(false);
-            await pump.Stop(cancellationToken).ConfigureAwait(false);
+            subscriptionIds.Remove(subscriptionId);
+
+            if (!pumps.TryRemove(subscriptionId, out var lazyPump))
+            {
+                return Task.CompletedTask;
+            }
+
+            var stop = StopPump(lazyPump, cancellationToken);
+            unsubscribeStops.Add(stop);
+            _ = stop.ContinueWith(
+                completed =>
+                {
+                    lock (stateLock)
+                    {
+                        unsubscribeStops.Remove(completed);
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            return stop;
         }
     }
 
+    static async Task StopPump(Lazy<Task<SubscriptionPump>> lazyPump, CancellationToken cancellationToken)
+    {
+        var pump = await lazyPump.Value.ConfigureAwait(false);
+        await pump.Stop(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Callers hold stateLock. Everything up to the first await, including GetOrAdd and reading the
+    // limiter, runs synchronously under it.
     async Task StartPump(string subscriptionId, CancellationToken cancellationToken)
     {
-        var lazyPump = pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, cancellationToken)));
+        var maxConcurrency = limitations!.MaxConcurrency;
+        var limiter = concurrencyLimiter!;
+        var lazyPump = pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, maxConcurrency, limiter, cancellationToken)));
 
         try
         {
@@ -123,12 +159,12 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         }
     }
 
-    async Task<SubscriptionPump> BuildAndStartPump(string subscriptionId, CancellationToken cancellationToken)
+    async Task<SubscriptionPump> BuildAndStartPump(string subscriptionId, int maxConcurrency, SemaphoreSlim limiter, CancellationToken cancellationToken)
     {
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, concurrencyLimiter!, processor!, logger, settings.MaxAutoLeaseRenewalDuration);
+        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, logger, settings.MaxAutoLeaseRenewalDuration);
         pump.Start();
 
         return pump;
@@ -136,28 +172,37 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     public async Task StopReceive(CancellationToken cancellationToken = default)
     {
-        await Task.WhenAll(pumps.Keys.ToArray().Select(id => StopSubscriptionPump(id, cancellationToken))).ConfigureAwait(false);
-        started = false;
+        List<Task> stops;
+        lock (stateLock)
+        {
+            running = false;
+            stops = [.. unsubscribeStops];
+
+            foreach (var subscriptionId in pumps.Keys)
+            {
+                if (pumps.TryRemove(subscriptionId, out var lazyPump))
+                {
+                    stops.Add(StopPump(lazyPump, cancellationToken));
+                }
+            }
+        }
+
+        await Task.WhenAll(stops).ConfigureAwait(false);
     }
 
     public async Task ChangeConcurrency(PushRuntimeSettings limitations, CancellationToken cancellationToken = default)
     {
-        var subscriptionIds = pumps.Keys.ToArray();
         await StopReceive(cancellationToken).ConfigureAwait(false);
-        this.limitations = limitations;
 
-        // Every pump using the old limiter is stopped by now, so it is safe to replace. SemaphoreSlim
-        // cannot be resized in place.
-        concurrencyLimiter!.Dispose();
-        concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
-        started = true;
+        // Core cancels this token when the endpoint stops, then calls StopReceive.
+        cancellationToken.ThrowIfCancellationRequested();
 
-        // A Subscribe()/Unsubscribe() call can land while started was false, between StopReceive
-        // clearing it and the line above - same pending-queue drain as StartReceive, so such a
-        // subscription is not silently left pumping nothing.
-        List<string> idsToStart = [.. subscriptionIds, .. pendingSubscriptionIds];
-        pendingSubscriptionIds.Clear();
+        lock (stateLock)
+        {
+            this.limitations = limitations;
+            concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
+        }
 
-        await Task.WhenAll(idsToStart.Select(id => StartPump(id, cancellationToken))).ConfigureAwait(false);
+        await StartPumps(cancellationToken).ConfigureAwait(false);
     }
 }
