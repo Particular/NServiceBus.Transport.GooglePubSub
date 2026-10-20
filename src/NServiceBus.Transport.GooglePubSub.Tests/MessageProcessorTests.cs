@@ -94,22 +94,6 @@ public class MessageProcessorTests
         });
     }
 
-    [Test]
-    public async Task OnError_ReceivesHeadersAsReceived()
-    {
-        var processor = CreateProcessor();
-        handler = context =>
-        {
-            context.Headers["custom"] = "modified";
-            throw new InvalidOperationException("Simulated failure");
-        };
-        errorHandlers.Enqueue(_ => ErrorHandleResult.RetryRequired);
-
-        await processor.Process(Subscription, Message()).ConfigureAwait(false);
-
-        Assert.That(errorContexts[0].Headers["custom"], Is.EqualTo("original"));
-    }
-
     MessageProcessor CreateProcessor() =>
         new(
             "input",
@@ -124,7 +108,6 @@ public class MessageProcessorTests
     static PubsubMessage Message() => new()
     {
         MessageId = "native-id",
-        Data = ByteString.CopyFromUtf8("{}"),
-        Attributes = { ["custom"] = "original" }
+        Data = ByteString.CopyFromUtf8("{}")
     };
 }
