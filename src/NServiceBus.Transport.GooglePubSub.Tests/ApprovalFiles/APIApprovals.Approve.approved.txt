@@ -12,6 +12,7 @@ namespace Transport.GooglePubSub
     {
         public GooglePubSubTransportOptions() { }
         public Google.Api.Gax.EmulatorDetection EmulatorDetection { get; set; }
+        public System.TimeSpan? MaxAutoLeaseRenewalDuration { get; set; }
         public long? MaxOutstandingBytes { get; set; }
         public long? MaxOutstandingMessages { get; set; }
         public string? ProjectId { get; set; }

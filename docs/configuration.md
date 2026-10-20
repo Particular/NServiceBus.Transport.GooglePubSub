@@ -33,12 +33,13 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `MaxOutstandingBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
 | `PublishDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
 | `ThrowOnMissingTopicWhenPublishing` | `false` | Throws for missing event topics instead of logging a warning and skipping the publish. |
+| `MaxAutoLeaseRenewalDuration` | `null` (60 minutes) | Caps how long the receiver keeps extending a received message's ack deadline while a handler is still running. Must be between zero (disables renewal) and 12 hours. |
 
 `Topology` remains a code-based configuration API on the transport. The [client-construction decision](decisions/2026-10-11-client-construction.md) explains why the transport owns clients and resolves credentials through dependency injection (DI).
 
 ## Configuration lifecycle
 
-The options object stays mutable. The transport copies all seven values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
+The options object stays mutable. The transport copies all eight values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
 
 Omitting the constructor argument, or passing `null`, uses the options defaults. Each transport captures its own settings, even when transports share an options object.
 

@@ -66,4 +66,30 @@ public sealed class GooglePubSubTransportOptions
     /// <c>PUBSUB_EMULATOR_HOST</c> and connects to the emulator when it is set.
     /// </summary>
     public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.EmulatorOrProduction;
+
+    /// <summary>
+    /// Maximum total duration the transport keeps extending a received message's ack deadline while
+    /// a handler is still processing it. <c>null</c> (the default) uses 60 minutes. Set this higher
+    /// than the endpoint's longest-running handler to avoid Pub/Sub redelivering a message while it
+    /// is still being processed. <see cref="TimeSpan.Zero"/> disables lease renewal.
+    /// </summary>
+    /// <remarks>
+    /// Lease renewal is best effort: if a <c>ModifyAckDeadline</c> call fails, the lease is not
+    /// extended, and Pub/Sub may redeliver the message once its current deadline expires.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">For time spans less than <see cref="TimeSpan.Zero"/>, or greater than 12 hours.</exception>
+    public TimeSpan? MaxAutoLeaseRenewalDuration
+    {
+        get;
+        set
+        {
+            if (value is { } duration)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero, nameof(MaxAutoLeaseRenewalDuration));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(duration, TimeSpan.FromHours(12), nameof(MaxAutoLeaseRenewalDuration));
+            }
+
+            field = value;
+        }
+    }
 }

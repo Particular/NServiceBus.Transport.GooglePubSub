@@ -122,7 +122,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger);
+        var pump = new SubscriptionPump(client, subscriptionName, limitations!.MaxConcurrency, processor!, logger, settings.MaxAutoLeaseRenewalDuration);
         pump.Start();
 
         return pump;

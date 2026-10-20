@@ -20,7 +20,7 @@ sealed partial class SubscriptionPump
     // extended at the first tick after it arrives, then again every LeaseRenewalMargin.
     static readonly TimeSpan LeaseRenewalInterval = TimeSpan.FromSeconds(5);
     static readonly TimeSpan LeaseRenewalMargin = TimeSpan.FromSeconds(30);
-    static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromMinutes(60);
+    static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
     static readonly TimeSpan MaxPullBackoff = TimeSpan.FromSeconds(30);
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
@@ -30,6 +30,7 @@ sealed partial class SubscriptionPump
     readonly int maxConcurrency;
     readonly MessageProcessor processor;
     readonly ILogger logger;
+    readonly TimeSpan maxLeaseDuration;
     readonly SemaphoreSlim concurrencyLimiter;
     readonly object renewalLock = new();
     readonly ConcurrentDictionary<string, Lease> leases = new(StringComparer.Ordinal);
@@ -42,13 +43,14 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, MessageProcessor processor, ILogger logger)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, MessageProcessor processor, ILogger logger, TimeSpan? maxLeaseDuration = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
         this.maxConcurrency = maxConcurrency;
         this.processor = processor;
         this.logger = logger;
+        this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         concurrencyLimiter = new SemaphoreSlim(maxConcurrency, maxConcurrency);
     }
 
@@ -252,7 +254,7 @@ sealed partial class SubscriptionPump
     {
         var now = DateTimeOffset.UtcNow;
         return leases
-            .Where(entry => entry.Value.RenewAt <= now && now - entry.Value.ReceivedAt < MaxLeaseDuration)
+            .Where(entry => entry.Value.RenewAt <= now && now - entry.Value.ReceivedAt < maxLeaseDuration)
             .Select(entry => entry.Key)
             .ToList();
     }
