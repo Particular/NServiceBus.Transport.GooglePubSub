@@ -23,6 +23,7 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 - [Receive via SubscriberServiceApiClient's StreamingPull](decisions/2026-10-20-streaming-pull.md) — why receiving is built on the lower-level client and a `StreamingPull` connection, not `SubscriberClient` or unary `Pull`
 - [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md) — why delayed retries are limited to 600 seconds, how they guard against subscription retention expiry, and why delayed sends and saga timeouts throw
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
+- [Spike: retry counts from `delivery_attempt`](appendices/delivery-attempt-dead-letter-spike.md) — whether Pub/Sub's `delivery_attempt` can replace per-instance retry state, and what a dead-letter policy adds to infrastructure
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
 
 ## Decisions and rationale
