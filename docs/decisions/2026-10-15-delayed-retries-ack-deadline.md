@@ -13,7 +13,7 @@ Pub/Sub has no per-message scheduled delivery. A subscriber can only postpone re
 
 The default recoverability policy uses three delayed retries of 10, 20, and 30 seconds, all well under 600 seconds. Delayed sends and saga timeouts need delays of a year or more, and need a separate mechanism.
 
-`SubscriberClient` acknowledges or nacks a message, but cannot set a deadline for one message. The transport therefore receives with `SubscriberServiceApiClient` (`Pull`, `Acknowledge`, and `ModifyAckDeadline`) and renews leases of in-flight messages itself.
+The [subscription pump](2026-10-20-streaming-pull.md) completes each message with `Acknowledge` or `ModifyAckDeadline` and can set any ack deadline when it completes a message.
 
 Core's `DelayedRetry.GetRoutingContexts` also raises the notification behind `OnMessageBeingRetried`, logs the retry warning, and sets the `NServiceBus.Retries` and `NServiceBus.Retries.Timestamp` headers on the copy. Core records the delayed retry metric only when the action `is DelayedRetry`. None of this is part of a documented contract.
 
@@ -43,10 +43,7 @@ Implemented in [pull request #22](https://github.com/Particular/NServiceBus.Tran
 - The main recoverability behavior selects core's move-to-error action when retention is insufficient. Satellites bypass that behavior, so the processor checks captured retries before scheduling them. Its fallback forwards the original message with fault headers, without delay. The processor acknowledges only after that dispatch succeeds; a failure raises a critical error and leaves the original message for redelivery.
 - Retention is read at pump startup, not continuously. Long endpoint outages or external reductions in retention can still expire messages. The safety margin cannot guarantee delivery to an unavailable error queue.
 - The 24-hour minimum is not a maximum retry lifetime. Core refreshes `NServiceBus.Retries.Timestamp` on each delayed retry; its one-day check measures time since that retry, not since the first failure.
-- A lease renewal runs every 5 seconds. It extends a message's lease by 60 seconds at the first tick after the message arrives, then about every 30 seconds, for at most 60 minutes in total. A message's lease is removed before its deadline is set, and the deadline call waits for any renewal batch that is already running, so a renewal cannot shorten or replace a delay.
-- Stopping a receiver waits for the Acknowledge or ModifyAckDeadline call of each in-flight message, even when the stop is canceled, so that each message is completed.
-- The receiver uses unary `Pull` rather than streaming pull, which Google recommends for high throughput. Throughput under load has not been measured.
-- The pull uses the default call settings. A short client-side deadline can cancel a `Pull` after the service has handed it a message, and that message then waits a full ack deadline.
+- The pump removes a message's lease before setting its deadline, and the deadline call waits for any renewal batch that is already running, so a lease renewal cannot shorten or replace a delay.
 - With `SupportsDelayedDelivery` set, core no longer rejects delayed sends itself, so the transport's routing behavior does it.
 
 ## Alternative approaches
@@ -62,10 +59,6 @@ A poller would dispatch due messages from a table. The spike recommended this fo
 ### Cap delays at 600 seconds
 
 Capping would let custom policies keep running, but would retry earlier than the policy asked without telling anyone. Throwing makes the limit visible.
-
-### Use SubscriberClient
-
-`SubscriberClient` manages leases and flow control, but cannot set a per-message deadline.
 
 ### Use Cloud Tasks or a dead-letter chain
 
