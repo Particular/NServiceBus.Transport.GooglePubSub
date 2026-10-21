@@ -13,7 +13,7 @@ using NServiceBus.Transport;
 /// </summary>
 sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, SubscriptionRetentionPolicy? retentionPolicy = null)
 {
-    // In-memory failure counting for now, same approach as the SQL Server/PostgreSQL and MSMQ transports.
+    // In-memory failure counting in an LRU cache, same approach as the SQS and RabbitMQ transports.
     // TODO look at alternatives (delivery_attempt + dead-letter topic) as it's imprecise when scaled out across instances.
     readonly RetryStateTracker retryState = new();
 

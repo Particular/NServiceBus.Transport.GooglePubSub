@@ -196,6 +196,34 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public void RetryState_EvictsLeastRecentlyUsedEntriesAtCapacity()
+    {
+        var tracker = new RetryStateTracker(capacity: 10);
+        tracker.RecordFailure(Subscription, "first");
+
+        for (var i = 0; i < 100; i++)
+        {
+            tracker.RecordFailure(Subscription, $"message-{i}");
+        }
+
+        Assert.That(tracker.RecordFailure(Subscription, "first"), Is.EqualTo(1), "The evicted entry should restart its count");
+    }
+
+    [Test]
+    public void RetryState_KeepsRecentlyUsedEntries()
+    {
+        var tracker = new RetryStateTracker(capacity: 10);
+
+        for (var i = 0; i < 100; i++)
+        {
+            tracker.RecordFailure(Subscription, "recent");
+            tracker.RecordFailure(Subscription, $"message-{i}");
+        }
+
+        Assert.That(tracker.RecordFailure(Subscription, "recent"), Is.EqualTo(101));
+    }
+
+    [Test]
     public async Task HandlerCancellation_WithoutShutdown_GoesThroughRecoverability()
     {
         var processor = CreateProcessor();
