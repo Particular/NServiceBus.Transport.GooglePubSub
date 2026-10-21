@@ -34,6 +34,7 @@ Prefer public records close to the implementation. Keep `docs/README.md` current
 These rules apply to everything written for a reader: pull request descriptions, commit messages, `docs/`, ADRs, code comments, and review replies. Write in en-US.
 
 - Start with the main point: the decision, the change, or the answer. Add only the background the reader needs to act on it or to agree with it.
+- While the package version is at most 1.0.0, describe the current design without migration history from earlier implementations. Keep that history in Git and pull requests.
 - Every sentence adds something the reader does not already have from the code, the diff, the title, or earlier text in the same document. Cut sentences that announce, summarize, or repeat.
 - State facts plainly. Do not add weight with a contrast against a claim nobody made, a one-line closer, inflated significance, or words such as pivotal, seamless, or robust used figuratively. Keep a contrast that corrects something a reader would likely assume.
 - Write short, direct sentences, under 25 words where possible, with a named actor and an active verb. Keep the passive when the source does not say who acts. Keep should and must where the text sets a rule. Qualify a claim only when the evidence is uncertain, and say what is uncertain.

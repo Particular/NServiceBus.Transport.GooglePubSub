@@ -2,7 +2,9 @@
 
 ## Context
 
-`GooglePubSubTransportOptions.ServiceEndpoint` sets the network address every Google Cloud client the transport builds connects to. `PubSubClientFactory.ApplyCommonTransportSettings` applies it identically to all four client types: `PublisherServiceApiClient`, `SubscriberServiceApiClient` (administration), `PublisherClient`, and `SubscriberClient` (data plane). See the [connection model](../configuration.md#connection-model) for how these fit together. There is no separate setting for publish-side and subscribe-side connections.
+`GooglePubSubTransportOptions.ServiceEndpoint` sets the network address every Google Cloud client the transport builds connects to. `PubSubClientFactory.ApplyCommonTransportSettings` applies it to `PublisherServiceApiClient` for topic administration, `SubscriberServiceApiClient` for subscription administration and receiving, and `PublisherClient` for publishing. See the [connection model](../configuration.md#connection-model) for how these fit together. There is no separate setting for publish-side and subscribe-side connections.
+
+The [StreamingPull decision](2026-10-20-streaming-pull.md) explains why receiving uses `SubscriberServiceApiClient` instead of the high-level `SubscriberClient`.
 
 Pub/Sub offers both a global endpoint and per-region locational endpoints. A locational endpoint pins a client to a single region; see [Pub/Sub endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#pubsub_endpoints) and the [list of locational endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#list_of_locational_endpoints). The one Pub/Sub feature whose correctness depends on which endpoint a client uses is exactly-once delivery. Its guarantee only holds when the subscriber connects in the same region as the subscription, as recorded in [`2026-10-14-exactly-once-delivery.md`](2026-10-14-exactly-once-delivery.md). This transport does not support that feature. No client it builds has a correctness reason to prefer one region over another.
 
@@ -28,6 +30,6 @@ Reasons:
 
 ### Expose separate service endpoints for publish and subscribe clients
 
-This would add a second endpoint setting, applied only to `PublisherClient`/`PublisherServiceApiClient` or only to `SubscriberClient`/`SubscriberServiceApiClient`, and double the endpoint-related surface in `PubSubClientFactory`.
+This would add a second endpoint setting, applied only to `PublisherClient`/`PublisherServiceApiClient` or only to `SubscriberServiceApiClient`, and double the endpoint-related surface in `PubSubClientFactory`.
 
 The only identified scenario where this would matter is a publisher and a subscriber in the same process reaching topics and subscriptions in different projects, behind different VPC Service Controls perimeters requiring different restricted endpoints. This is an uncommon topology. Even then, the distinction is which project's perimeter is being crossed, not which direction the client is sending in. Design for it only if a concrete need surfaces.

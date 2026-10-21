@@ -104,6 +104,7 @@ public class GooglePubSubTransportTests
         options.MaxOutstandingBytes = 1024;
         options.PublishDelay = TimeSpan.FromSeconds(1);
         options.ThrowOnMissingTopicWhenPublishing = false;
+        options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
 
         AssertConfiguredSettings(await transport.CreateSettings().ConfigureAwait(false));
     }
@@ -123,7 +124,8 @@ public class GooglePubSubTransportTests
             ["EmulatorDetection"] = "EmulatorOnly",
             ["MaxOutstandingMessages"] = "10",
             ["MaxOutstandingBytes"] = "1024",
-            ["PublishDelay"] = "00:00:01"
+            ["PublishDelay"] = "00:00:01",
+            ["MaxAutoLeaseRenewalDuration"] = "00:30:00"
         }).Bind(options);
 
         Assert.That(options.ProjectId, Is.EqualTo("another-project"));
@@ -159,6 +161,7 @@ public class GooglePubSubTransportTests
         options.MaxOutstandingBytes = 1024;
         options.PublishDelay = TimeSpan.FromSeconds(1);
         options.ThrowOnMissingTopicWhenPublishing = false;
+        options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
 
         var settings = await transport.CreateSettings().ConfigureAwait(false);
 
@@ -171,6 +174,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.MaxOutstandingMessages, Is.EqualTo(50));
             Assert.That(settings.MaxOutstandingBytes, Is.EqualTo(524_288));
             Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+            Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(1)));
         });
     }
 
@@ -190,6 +194,34 @@ public class GooglePubSubTransportTests
         Assert.That(settings.ProjectId, Is.EqualTo("discovered-project"));
     }
 
+    [TestCase(-1)]
+    [TestCase(-3600)]
+    public void MaxAutoLeaseRenewalDuration_Negative_Throws(int seconds) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { MaxAutoLeaseRenewalDuration = TimeSpan.FromSeconds(seconds) });
+
+    [Test]
+    public void MaxAutoLeaseRenewalDuration_GreaterThanTwelveHours_Throws() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { MaxAutoLeaseRenewalDuration = TimeSpan.FromHours(12) + TimeSpan.FromSeconds(1) });
+
+    [TestCase(0)]
+    [TestCase(1)]
+    public void MaxAutoLeaseRenewalDuration_ZeroOrPositive_IsAllowed(int seconds)
+    {
+        var options = new GooglePubSubTransportOptions { MaxAutoLeaseRenewalDuration = TimeSpan.FromSeconds(seconds) };
+
+        Assert.That(options.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromSeconds(seconds)));
+    }
+
+    [Test]
+    public void MaxAutoLeaseRenewalDuration_TwelveHours_IsAllowed()
+    {
+        var options = new GooglePubSubTransportOptions { MaxAutoLeaseRenewalDuration = TimeSpan.FromHours(12) };
+
+        Assert.That(options.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(12)));
+    }
+
     static void AssertDefaults(GooglePubSubTransportSettings settings, string expectedProjectId = "default-project") =>
         Assert.Multiple(() =>
         {
@@ -200,6 +232,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.MaxOutstandingMessages, Is.Null);
             Assert.That(settings.MaxOutstandingBytes, Is.Null);
             Assert.That(settings.PublishDelay, Is.Null);
+            Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.Null);
         });
 
     static void AssertConfiguredSettings(GooglePubSubTransportSettings settings) =>
@@ -212,6 +245,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.MaxOutstandingMessages, Is.EqualTo(50));
             Assert.That(settings.MaxOutstandingBytes, Is.EqualTo(524_288));
             Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+            Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(1)));
         });
 
     static IConfiguration ConfiguredValues() => BuildConfig(new Dictionary<string, string?>
@@ -222,7 +256,8 @@ public class GooglePubSubTransportTests
         ["EmulatorDetection"] = "ProductionOnly",
         ["MaxOutstandingMessages"] = "50",
         ["MaxOutstandingBytes"] = "524288",
-        ["PublishDelay"] = "00:00:00.025"
+        ["PublishDelay"] = "00:00:00.025",
+        ["MaxAutoLeaseRenewalDuration"] = "01:00:00"
     });
 
     static IConfiguration BuildConfig(Dictionary<string, string?> values) =>

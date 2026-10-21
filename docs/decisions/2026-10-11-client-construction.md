@@ -9,9 +9,10 @@ The transport uses these clients at different scopes and times:
 | Client | Transport usage | Lifecycle |
 |---|---|---|
 | `PublisherServiceApiClient` | Topic administration | Created on first use and shared by the endpoint |
-| `SubscriberServiceApiClient` | Subscription administration | Created on first use and shared by the endpoint |
+| `SubscriberServiceApiClient` | Subscription administration and receiving | Created on first use and shared by the endpoint |
 | `PublisherClient` | Publishing to a topic | Created on first dispatch and cached per destination |
-| `SubscriberClient` | Receiving from a subscription | Created when a subscription pump starts |
+
+The [StreamingPull decision](2026-10-20-streaming-pull.md) explains why receiving uses `SubscriberServiceApiClient` instead of the high-level `SubscriberClient`.
 
 The transport discovers publish destinations during dispatch. Receivers can add subscription pumps after startup. These resources are not all known during service registration.
 

@@ -36,6 +36,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
         Dispatcher = dispatcher;
 
+        var receiverLogger = loggerFactory.CreateLogger<GooglePubSubMessageReceiver>();
         var receiverMap = new Dictionary<string, IMessageReceiver>();
         foreach (var receiveSetting in receiverSettings)
         {
@@ -48,7 +49,8 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
                 receiveSetting.UsePublishSubscribe,
                 topology,
                 hostSettings.SetupInfrastructure,
-                factory);
+                factory,
+                receiverLogger);
         }
 
         Receivers = receiverMap;

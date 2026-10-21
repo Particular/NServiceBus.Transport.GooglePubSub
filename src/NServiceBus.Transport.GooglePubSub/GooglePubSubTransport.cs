@@ -36,7 +36,8 @@ public class GooglePubSubTransport : TransportDefinition
             PublishDelay = options.PublishDelay,
             ThrowOnMissingTopicWhenPublishing = options.ThrowOnMissingTopicWhenPublishing,
             ServiceEndpoint = options.ServiceEndpoint,
-            EmulatorDetection = options.EmulatorDetection
+            EmulatorDetection = options.EmulatorDetection,
+            MaxAutoLeaseRenewalDuration = options.MaxAutoLeaseRenewalDuration
         };
     }
 

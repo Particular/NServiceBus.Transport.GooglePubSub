@@ -32,17 +32,6 @@ public class PubSubClientFactoryTests
     }
 
     [Test]
-    public async Task SubscriberClient_UsesRequestedSubscription()
-    {
-        var subscription = SubscriptionName.FromProjectSubscription("project", "subscription");
-        var factory = new PubSubClientFactory(Transport(), ServicesWithInsecureCredentials());
-
-        var client = await factory.CreateSubscriberClientAsync(subscription, CancellationToken.None).ConfigureAwait(false);
-
-        Assert.That(client.SubscriptionName, Is.EqualTo(subscription));
-    }
-
-    [Test]
     public async Task WithServiceProvider_ResolvesClientLogger()
     {
         var recorder = new RecordingServiceProvider();

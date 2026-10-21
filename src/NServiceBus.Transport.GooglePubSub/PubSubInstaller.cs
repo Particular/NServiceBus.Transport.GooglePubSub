@@ -46,8 +46,8 @@ static class PubSubInstaller
             SubscriptionName = subscriptionName,
             TopicAsTopicName = topicName,
 
-            // SubscriberClient extends this automatically while a handler is running.
-            //NOTE do we want to expose this (or `MaxTotalAckExtension` and maybe `AckDeadline`/`AckExtensionWindow` alongside it) as configurable settings?
+            // SubscriptionPump extends this while a handler is running, up to
+            // GooglePubSubTransportOptions.MaxAutoLeaseRenewalDuration in total.
             AckDeadlineSeconds = 30,
 
             // No TTL: an endpoint's input queue should not expire from inactivity.

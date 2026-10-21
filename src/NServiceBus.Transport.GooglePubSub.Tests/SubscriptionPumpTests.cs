@@ -1,0 +1,395 @@
+namespace NServiceBus.Transport.GooglePubSub.Tests;
+
+using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using global::Transport.GooglePubSub;
+using Google.Api.Gax.Grpc;
+using Google.Cloud.PubSub.V1;
+using Google.Protobuf;
+using Grpc.Core;
+using Microsoft.Extensions.Logging.Abstractions;
+using NUnit.Framework;
+
+[TestFixture]
+public class SubscriptionPumpTests
+{
+    static readonly SubscriptionName TestSubscription = SubscriptionName.FromProjectSubscription("project", "subscription");
+
+    [Test]
+    public async Task Start_SendsInitialRequestWithSubscriptionAndFlowControl()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var pump = CreatePump(client, maxConcurrency: 3);
+
+        pump.Start();
+        var request = await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(request.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
+            Assert.That(request.MaxOutstandingMessages, Is.EqualTo(3));
+            Assert.That(request.ClientId, Is.Not.Empty);
+        });
+
+        await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task ReceivedMessage_IsProcessedAndAcknowledged()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var messageProcessed = new TaskCompletionSource();
+        var processor = new MessageProcessor(
+            "input",
+            (_, _) =>
+            {
+                messageProcessed.TrySetResult();
+                return Task.CompletedTask;
+            },
+            (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
+            (_, _, _) => { });
+        var pump = CreatePump(client, maxConcurrency: 1, processor);
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await stream.Responses.Writer.WriteAsync(new StreamingPullResponse
+        {
+            ReceivedMessages =
+            {
+                new ReceivedMessage
+                {
+                    AckId = "ack-1",
+                    Message = new PubsubMessage { MessageId = "message-1", Data = ByteString.CopyFromUtf8("payload") }
+                }
+            }
+        }).ConfigureAwait(false);
+
+        await messageProcessed.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await WaitUntil(() => client.Acknowledged.Any(ackIds => ackIds.Contains("ack-1")), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task StreamEnding_ReconnectsImmediately()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var pump = CreatePump(client, maxConcurrency: 1);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Simulates Pub/Sub's periodic close of a StreamingPull connection.
+        firstStream.Responses.Writer.TryComplete();
+
+        var secondRequest = await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        Assert.That(secondRequest.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
+
+        await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Stop_NacksMessageWaitingForSlotWithoutWaitingForInFlightHandler()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var nackOfB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ModifyingAckDeadline = (ackIds, seconds) =>
+        {
+            if (seconds == 0 && ackIds.Contains("ack-B"))
+            {
+                nackOfB.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+        var (pump, releaseHandlerA) = await StartWithMessageWaitingForSlot(client, stream, CancellationToken.None).ConfigureAwait(false);
+
+        var stopTask = pump.Stop();
+        await nackOfB.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.That(stopTask.IsCompleted, Is.False, "The handler for message A is still running.");
+
+        releaseHandlerA.SetResult();
+        await stopTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Stop_NacksMessageWaitingForSlotOnlyAfterRenewalInProgressCompletes()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var renewalOfBStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRenewalOfB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nackOfB = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ModifyingAckDeadline = (ackIds, seconds) =>
+        {
+            if (!ackIds.Contains("ack-B"))
+            {
+                return Task.CompletedTask;
+            }
+
+            if (seconds == 0)
+            {
+                nackOfB.TrySetResult(client.ModifiedDeadlines.Any(deadline => deadline.Seconds > 0 && deadline.AckIds.Contains("ack-B")));
+                return Task.CompletedTask;
+            }
+
+            renewalOfBStarted.TrySetResult();
+            return releaseRenewalOfB.Task;
+        };
+        var (pump, releaseHandlerA) = await StartWithMessageWaitingForSlot(client, stream, CancellationToken.None).ConfigureAwait(false);
+
+        // The first renewal tick includes B, because a lease is due as soon as the message arrives.
+        await renewalOfBStarted.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+
+        var stopTask = pump.Stop();
+
+        // The lease is removed before the nack waits for the running renewal.
+        Assert.That(SpinWait.SpinUntil(() => !LeasedAckIds(pump).Contains("ack-B"), TimeSpan.FromSeconds(5)), Is.True);
+
+        releaseRenewalOfB.SetResult();
+        var renewalCompletedBeforeNack = await nackOfB.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        releaseHandlerA.SetResult();
+        await stopTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.That(renewalCompletedBeforeNack, Is.True);
+    }
+
+    [Test]
+    public async Task Stop_NacksMessageThatGetsSlotAfterStopStarted()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var handlerCalled = false;
+        var processor = new MessageProcessor(
+            "input",
+            (_, _) =>
+            {
+                handlerCalled = true;
+                return Task.CompletedTask;
+            },
+            (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
+            (_, _, _) => { });
+        using var limiter = new SemaphoreSlim(0, 1);
+        var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, NullLogger.Instance);
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await stream.Responses.Writer.WriteAsync(Response("ack-B", "message-B")).ConfigureAwait(false);
+
+        // The pump reads the second response only after message B is waiting for a slot.
+        await stream.ResponseRead(2).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Registered after B's wait, so it runs first: the stop has started, but B's wait is not canceled yet.
+        _ = PullCancellation(pump).Token.Register(() => limiter.Release());
+
+        await pump.Stop().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(handlerCalled, Is.False, "A message that gets a slot after the stop started should not be processed.");
+            Assert.That(client.ModifiedDeadlines, Has.Some.Matches<(IReadOnlyList<string> AckIds, int Seconds)>(deadline => deadline.Seconds == 0 && deadline.AckIds.Contains("ack-B")));
+            Assert.That(client.Acknowledged, Is.Empty);
+            Assert.That(limiter.CurrentCount, Is.EqualTo(1), "The slot should be released for other pumps.");
+        });
+    }
+
+    // Concurrency 1: message A takes the only slot and blocks until released, so message B waits for a slot.
+    static async Task<(SubscriptionPump Pump, TaskCompletionSource ReleaseHandlerA)> StartWithMessageWaitingForSlot(FakeSubscriberServiceApiClient client, FakeStream stream, CancellationToken cancellationToken)
+    {
+        var handlerAStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandlerA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var processor = new MessageProcessor(
+            "input",
+            async (context, _) =>
+            {
+                if (context.NativeMessageId == "message-A")
+                {
+                    handlerAStarted.SetResult();
+                    await releaseHandlerA.Task.ConfigureAwait(false);
+                }
+            },
+            (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
+            (_, _, _) => { });
+        var pump = CreatePump(client, maxConcurrency: 1, processor);
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync(cancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+
+        await stream.Responses.Writer.WriteAsync(Response("ack-A", "message-A"), cancellationToken).ConfigureAwait(false);
+        await stream.Responses.Writer.WriteAsync(Response("ack-B", "message-B"), cancellationToken).ConfigureAwait(false);
+
+        // The pump reads the third response only after it has handed message B to StartProcessing.
+        await stream.ResponseRead(3, cancellationToken).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        await handlerAStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+
+        return (pump, releaseHandlerA);
+    }
+
+    static StreamingPullResponse Response(string ackId, string messageId) => new()
+    {
+        ReceivedMessages = { new ReceivedMessage { AckId = ackId, Message = new PubsubMessage { MessageId = messageId } } }
+    };
+
+    static List<string> LeasedAckIds(SubscriptionPump pump)
+    {
+        var leases = (IDictionary)typeof(SubscriptionPump).GetField("leases", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump)!;
+        return [.. leases.Keys.Cast<string>()];
+    }
+
+    static CancellationTokenSource PullCancellation(SubscriptionPump pump) =>
+        (CancellationTokenSource)typeof(SubscriptionPump).GetField("pullCancellation", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump)!;
+
+    static async Task WaitUntil(Func<bool> condition, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                Assert.Fail("Condition was not met within the timeout.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null) =>
+        new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
+            processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }),
+            NullLogger.Instance);
+
+    sealed class FakeStream
+    {
+        readonly ConcurrentDictionary<int, TaskCompletionSource> responseReads = new();
+        int responseReadCount;
+
+        public Channel<StreamingPullRequest> Requests { get; } = Channel.CreateUnbounded<StreamingPullRequest>();
+        public Channel<StreamingPullResponse> Responses { get; } = Channel.CreateUnbounded<StreamingPullResponse>();
+
+        // Completes when the pump starts reading the given response, counting from 1.
+        public Task ResponseRead(int count, CancellationToken cancellationToken = default) => ResponseReadSignal(count).Task.WaitAsync(cancellationToken);
+
+        public void OnResponseRead() => ResponseReadSignal(Interlocked.Increment(ref responseReadCount)).TrySetResult();
+
+        TaskCompletionSource ResponseReadSignal(int count) => responseReads.GetOrAdd(count, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    // WriteAsync, CompleteAsync, and MoveNext implement fixed Grpc.Core signatures without a CancellationToken.
+#pragma warning disable PS0018, PS0003
+    sealed class FakeRequestWriter(Channel<StreamingPullRequest> requests) : IClientStreamWriter<StreamingPullRequest>
+    {
+        public WriteOptions? WriteOptions { get; set; }
+
+        public Task WriteAsync(StreamingPullRequest message)
+        {
+            requests.Writer.TryWrite(message);
+            return Task.CompletedTask;
+        }
+
+        public Task CompleteAsync()
+        {
+            requests.Writer.TryComplete();
+            return Task.CompletedTask;
+        }
+    }
+
+    sealed class FakeResponseReader(FakeStream stream) : IAsyncStreamReader<StreamingPullResponse>
+    {
+        public StreamingPullResponse Current { get; private set; } = null!;
+
+        public async Task<bool> MoveNext(CancellationToken cancellationToken)
+        {
+            stream.OnResponseRead();
+            if (await stream.Responses.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false) && stream.Responses.Reader.TryRead(out var response))
+            {
+                Current = response;
+                return true;
+            }
+
+            return false;
+        }
+    }
+#pragma warning restore PS0018, PS0003
+
+    sealed class FakeStreamingPullStream : SubscriberServiceApiClient.StreamingPullStream
+    {
+        public FakeStreamingPullStream(FakeStream fakeStream) =>
+            GrpcCall = new AsyncDuplexStreamingCall<StreamingPullRequest, StreamingPullResponse>(
+                new FakeRequestWriter(fakeStream.Requests),
+                new FakeResponseReader(fakeStream),
+                Task.FromResult(new Metadata()),
+                () => new Status(StatusCode.OK, string.Empty),
+                () => [],
+                () => { });
+
+        public override AsyncDuplexStreamingCall<StreamingPullRequest, StreamingPullResponse> GrpcCall { get; }
+
+        // BidirectionalStreamingBase.WriteAsync throws NotImplementedException by default.
+        public override Task WriteAsync(StreamingPullRequest message) => GrpcCall.RequestStream.WriteAsync(message);
+    }
+
+    sealed class FakeSubscriberServiceApiClient : SubscriberServiceApiClient
+    {
+        readonly ConcurrentQueue<FakeStream> streamsToReturn = new();
+
+        public ConcurrentBag<IReadOnlyList<string>> Acknowledged { get; } = [];
+        public ConcurrentBag<(IReadOnlyList<string> AckIds, int Seconds)> ModifiedDeadlines { get; } = [];
+
+        // Runs before a ModifyAckDeadline call completes, so a test can observe or hold it.
+        public Func<IReadOnlyList<string>, int, Task>? ModifyingAckDeadline { get; set; }
+
+        public FakeStream EnqueueStream()
+        {
+            var stream = new FakeStream();
+            streamsToReturn.Enqueue(stream);
+            return stream;
+        }
+
+        public override StreamingPullStream StreamingPull(CallSettings? callSettings = null, BidirectionalStreamingSettings? streamingSettings = null)
+        {
+            if (!streamsToReturn.TryDequeue(out var fakeStream))
+            {
+                throw new InvalidOperationException("No fake stream was enqueued for this StreamingPull call.");
+            }
+
+            return new FakeStreamingPullStream(fakeStream);
+        }
+
+        // Overrides SubscriberServiceApiClient's fixed virtual signature, whose CancellationToken
+        // parameter is not optional either.
+#pragma warning disable PS0003
+        public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken)
+        {
+            Acknowledged.Add([.. ackIds]);
+            return Task.CompletedTask;
+        }
+
+        public override async Task ModifyAckDeadlineAsync(SubscriptionName subscription, IEnumerable<string> ackIds, int ackDeadlineSeconds, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<string> ackIdList = [.. ackIds];
+            if (ModifyingAckDeadline is not null)
+            {
+                await ModifyingAckDeadline(ackIdList, ackDeadlineSeconds).ConfigureAwait(false);
+            }
+
+            ModifiedDeadlines.Add((ackIdList, ackDeadlineSeconds));
+        }
+#pragma warning restore PS0003
+    }
+}
