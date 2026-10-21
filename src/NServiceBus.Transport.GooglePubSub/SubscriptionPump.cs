@@ -192,6 +192,9 @@ sealed partial class SubscriptionPump
         try
         {
             ProcessingOutcome outcome;
+
+            // Spike measurement only, see docs/appendices/delivery-attempt-dead-letter-spike.md. Not for merging.
+            LogDeliveryAttempt(logger, receivedMessage.Message.MessageId, receivedMessage.DeliveryAttempt, subscriptionName.SubscriptionId);
             try
             {
                 outcome = await processor.Process(subscriptionName.SubscriptionId, receivedMessage.Message, cancellationToken).ConfigureAwait(false);
@@ -346,6 +349,9 @@ sealed partial class SubscriptionPump
 
         public bool RenewalCapLogged { get; set; }
     }
+
+    [LoggerMessage(LogLevel.Information, "SPIKE delivery: message '{MessageId}' delivery_attempt {DeliveryAttempt} on subscription '{SubscriptionId}'.")]
+    static partial void LogDeliveryAttempt(ILogger logger, string messageId, int deliveryAttempt, string subscriptionId);
 
     [LoggerMessage(LogLevel.Warning, "The StreamingPull connection to subscription '{SubscriptionId}' failed. Reconnecting in {Backoff}.")]
     static partial void LogStreamFailed(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
