@@ -22,7 +22,8 @@
 
   <!-- The log assertion in When_on_error_throws cannot see transport log output. See docs/logging.md. -->
   <ItemGroup Condition="'$(PkgNServiceBus_TransportTests_Sources)' != ''">
-    <!-- Temporarily run only a few transport tests while CI/CD is being set up -->
+    <!-- Replaced by a local copy that uses a non-empty marker header, because Pub/Sub drops empty attributes. See docs/message-headers.md.
+         Remove this item and the local copy once NServiceBus.TransportTests.Sources 10.3.0 is released and referenced. -->
     <Compile Remove="$(PkgNServiceBus_TransportTests_Sources)\**\When_failure_happens_after_isolated_send.cs" />
   </ItemGroup>
 
