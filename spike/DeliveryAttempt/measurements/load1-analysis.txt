@@ -1,0 +1,26 @@
+Deliveries: 7035. Messages: 800. Workers: w1, w2, w3, w4
+Deliveries per worker: w1 2340, w2 1594, w3 2401, w4 700
+Actions: ack 600, delay 1392, expire 3431, nack 1604, shutdown-nack 8
+Consecutive delivery pairs: 6235. +1: 2967. Repeated: 3250. Skipped: 18 (+2: 18). Decreased: 0.
+Pairs where the next delivery went to another worker: 4255. Messages seen by more than one worker: 799.
+First delivery with delivery_attempt != 1: 0. Deliveries after an ack: 0. Deliveries received before the previous one was completed: 0.
+delivery_attempt minus observed delivery number: -21: 10, -20: 36, -19: 57, -18: 75, -17: 98, -16: 100, -15: 114, -14: 149, -13: 192, -12: 200, -11: 200, -10: 200, -9: 200, -8: 200, -7: 200, -6: 200, -5: 200, -4: 200, -3: 200, -2: 200, -1: 224, 0: 3780
+Per plan, deliveries per message: delay 6,00, expire 17,16, mixed 6,00, nack 6,01
+Messages acknowledged: 600
+| Completion of the previous delivery | Pairs | +1 | Repeated | Skipped | Decreased |
+|---|---:|---:|---:|---:|---:|
+| delay | 1392 | 1389 | 1 | 2 | 0 |
+| expire | 3231 | 0 | 3231 | 0 | 0 |
+| nack | 1604 | 1570 | 18 | 16 | 0 |
+| shutdown-nack | 8 | 8 | 0 | 0 | 0 |
+Examples outside the expire plan:
+  22066026486612499 (nack): 1/w1/nack 1/w1/nack 3/w3/nack 4/w2/nack 5/w2/nack 6/w1/ack
+  22066026486612475 (nack): 1/w1/nack 1/w1/nack 2/w1/nack 4/w2/nack 5/w2/nack 6/w1/ack
+  22066026486612498 (mixed): 1/w1/nack 1/w1/nack 3/w3/nack 4/w3/delay 5/w1/nack 6/w3/ack
+  22066026486612479 (nack): 1/w1/nack 1/w1/nack 2/w1/nack 4/w2/nack 5/w2/nack 6/w3/ack
+  22066026486612482 (mixed): 1/w1/nack 1/w1/nack 3/w3/nack 4/w3/delay 5/w2/nack 6/w1/ack
+  22066026486612483 (nack): 1/w1/nack 1/w1/nack 3/w3/nack 4/w3/nack 5/w1/nack 6/w3/ack
+  22066026486612478 (mixed): 1/w1/nack 1/w1/nack 2/w1/delay 4/w2/delay 5/w2/nack 6/w3/ack
+  22066026486612487 (nack): 1/w1/nack 1/w1/nack 3/w3/nack 4/w2/nack 5/w1/nack 6/w2/ack
+  22066026486612491 (nack): 1/w1/nack 1/w1/nack 3/w3/nack 4/w2/nack 5/w3/nack 6/w2/ack
+  22066026486612486 (mixed): 1/w1/nack 1/w1/nack 3/w3/nack 4/w2/delay 5/w2/nack 6/w2/ack

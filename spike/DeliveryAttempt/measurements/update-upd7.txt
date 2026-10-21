@@ -1,0 +1,31 @@
+before update: delivery_attempt 0
+policy added; GetSubscription returns max_delivery_attempts 5
+new pump (new ClientId) started 30 s after the update, with no stream connected in between
+  31,6 s after update, message published before: delivery_attempt 0
+  32,5 s after update, message published after: delivery_attempt 0
+  37,1 s after update, message published before: delivery_attempt 0
+  42,2 s after update, message published after: delivery_attempt 0
+  47,3 s after update, message published before: delivery_attempt 0
+  52,4 s after update, message published after: delivery_attempt 0
+  57,4 s after update, message published before: delivery_attempt 0
+  62,5 s after update, message published after: delivery_attempt 0
+  67,6 s after update, message published before: delivery_attempt 0
+  72,6 s after update, message published after: delivery_attempt 0
+  77,7 s after update, message published before: delivery_attempt 0
+  82,9 s after update, message published after: delivery_attempt 0
+  87,9 s after update, message published before: delivery_attempt 0
+  92,9 s after update, message published after: delivery_attempt 0
+  98,0 s after update, message published before: delivery_attempt 0
+ 103,0 s after update, message published after: delivery_attempt 0
+ 108,1 s after update, message published before: delivery_attempt 0
+ 113,3 s after update, message published after: delivery_attempt 0
+ 118,4 s after update, message published before: delivery_attempt 0
+ 123,4 s after update, message published after: delivery_attempt 0
+ 128,5 s after update, message published before: delivery_attempt 0
+ 133,5 s after update, message published after: delivery_attempt 0
+ 138,6 s after update, message published before: delivery_attempt 0
+ 143,7 s after update, message published after: delivery_attempt 0
+ 148,8 s after update, message published before: delivery_attempt 0
+ 153,8 s after update, message published after: delivery_attempt 0
+ 158,9 s after update, message published before: delivery_attempt 0
+ 164,0 s after update, message published after: delivery_attempt 0

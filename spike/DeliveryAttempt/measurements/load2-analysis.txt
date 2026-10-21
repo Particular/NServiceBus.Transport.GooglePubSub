@@ -1,0 +1,25 @@
+Deliveries: 12037. Messages: 2000. Workers: w1, w2, w3, w4
+Deliveries per worker: w1 3730, w2 3540, w3 1198, w4 3569
+Actions: ack 2000, delay 4593, nack 5397, shutdown-nack 47
+Consecutive delivery pairs: 10037. +1: 9383. Repeated: 201. Skipped: 322 (+2: 191, +3: 24, +4: 19, +5: 64, +6: 24). Decreased: 131.
+Pairs where the next delivery went to another worker: 6537. Messages seen by more than one worker: 1926.
+First delivery with delivery_attempt != 1: 0. Deliveries after an ack: 0. Deliveries received before the previous one was completed: 0.
+delivery_attempt minus observed delivery number: -6: 1, -5: 23, -4: 66, -3: 17, -2: 24, -1: 265, 0: 11641
+Per plan, deliveries per message: delay 6,01, mixed 6,03, nack 6,01
+Messages acknowledged: 2000
+| Completion of the previous delivery | Pairs | +1 | Repeated | Skipped | Decreased |
+|---|---:|---:|---:|---:|---:|
+| delay | 4593 | 4297 | 65 | 135 | 96 |
+| nack | 5397 | 5039 | 136 | 187 | 35 |
+| shutdown-nack | 47 | 47 | 0 | 0 | 0 |
+Examples outside the expire plan:
+  22064606876936074 (mixed): 1/w1/nack 1/w2/nack 3/w2/nack 4/w1/delay 5/w1/nack 6/w2/ack
+  22064606876936072 (nack): 1/w1/nack 1/w3/nack 3/w2/nack 4/w1/nack 5/w1/nack 6/w4/ack
+  22064606876936077 (mixed): 1/w1/nack 1/w2/nack 3/w4/nack 4/w1/delay 5/w2/nack 6/w1/ack
+  22064606876936075 (nack): 1/w1/nack 1/w2/nack 3/w4/nack 4/w2/nack 5/w1/nack 6/w4/ack
+  22064606876936078 (nack): 1/w1/nack 1/w2/nack 3/w1/nack 4/w1/nack 5/w2/nack 6/w1/ack
+  22064606876936076 (delay): 1/w1/delay 1/w2/delay 3/w4/delay 4/w1/delay 5/w1/delay 6/w4/ack
+  22064606876936073 (delay): 1/w1/delay 1/w3/delay 3/w2/delay 4/w2/delay 5/w1/shutdown-nack 6/w1/ack
+  22064606876936083 (mixed): 1/w1/nack 1/w4/nack 3/w2/nack 4/w4/delay 5/w1/nack 6/w2/ack
+  22064606876936082 (delay): 1/w1/delay 1/w3/delay 3/w2/delay 4/w2/delay 5/w4/delay 6/w4/ack
+  22064606876936080 (mixed): 1/w1/nack 1/w2/nack 3/w1/nack 4/w1/delay 5/w2/nack 6/w1/ack

@@ -1,0 +1,41 @@
+| Scenario | Step | Message | delivery_attempt | Note |
+|---|---|---|---:|---|
+| AcknowledgeFails | 01 | 5 | 1 | Acknowledge failed with DeadlineExceeded |
+| AcknowledgeFails | 02 | 5 | 2 | redelivered 10,0 s after the failed Acknowledge; ack |
+| DelayedRetry | 01 | 2 | 1 | ModifyAckDeadline 5 s; 0,1 s after previous completion |
+| DelayedRetry | 02 | 2 | 2 | ModifyAckDeadline 5 s; 5,1 s after previous completion |
+| DelayedRetry | 03 | 2 | 3 | ModifyAckDeadline 5 s; 5,0 s after previous completion |
+| DelayedRetry | 04 | 2 | 4 | ack; 5,1 s after previous completion |
+| LeaseExpiry | 01 | 3 | 1 | received; renewed with ModifyAckDeadline 15 s four times, 5 s apart, then not renewed |
+| LeaseExpiry | 02 | 3 | 2 | redelivered 0,0 s after the last deadline; not renewed (stream deadline 10 s) |
+| LeaseExpiry | 03 | 3 | 3 | redelivered 10,0 s after previous delivery; ack |
+| LeaseKeptAcrossReconnect | 01 | 6 | 1 | received; stream closed and reopened 3 times over 60 s while the lease was renewed every 5 s |
+| LeaseKeptAcrossReconnect | 02 | - | 0 | no redelivery while the lease was renewed; then nack |
+| LeaseKeptAcrossReconnect | 03 | 6 | 2 | after the nack; ack |
+| Nack | 01 | 7 | 1 | nack (ModifyAckDeadline 0); 0,1 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 02 | 7 | 2 | nack (ModifyAckDeadline 0); 0,0 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 03 | 7 | 3 | nack (ModifyAckDeadline 0); 0,1 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 04 | 7 | 4 | nack (ModifyAckDeadline 0); 0,1 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 05 | 7 | 5 | ack; 0,1 s after previous completion; googclient_deliveryattempt attribute: False |
+| NoDeadLetterPolicy | 01 | 1 | 0 | attribute googclient_deliveryattempt present: False; then nack |
+| NoDeadLetterPolicy | 02 | 1 | 0 | attribute googclient_deliveryattempt present: False; then nack |
+| ShutdownNack | 01 | 10 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | 11 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | 12 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | 8 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | 9 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 02 | 10 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | 11 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | 12 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | 8 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | 9 | 2 | received by a new pump (new ClientId); ack |
+| StaleAcknowledge | 01 | 4 | 1 | received; not completed |
+| StaleAcknowledge | 02 | 4 | 2 | redelivered after expiry; Acknowledge with the first ack ID succeeded; current delivery left to expire |
+| StaleAcknowledge | 03 | 4 | 3 | redelivered: the stale ack did not acknowledge the message; ack |
+| StreamCloseWithoutCompletion | 01 | 13 | 1 | received; stream canceled without completion or renewal (stream deadline 60 s) |
+| StreamCloseWithoutCompletion | 01 | 14 | 1 | received; stream canceled without completion or renewal (stream deadline 60 s) |
+| StreamCloseWithoutCompletion | 01 | 15 | 1 | received; stream canceled without completion or renewal (stream deadline 60 s) |
+| StreamCloseWithoutCompletion | 02 | 13 | 2 | redelivered on the reconnected stream 60,0 s after the close; ack |
+| StreamCloseWithoutCompletion | 02 | 14 | 2 | redelivered on the reconnected stream 60,0 s after the close; ack |
+| StreamCloseWithoutCompletion | 02 | 15 | 2 | redelivered on the reconnected stream 60,0 s after the close; ack |
+Completed in 60 s. Emulator: True

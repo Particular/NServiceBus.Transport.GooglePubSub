@@ -1,0 +1,23 @@
+| Variant | Delivery | delivery_attempt | Seconds after previous delivery |
+|---|---:|---:|---:|
+| ModifyAckDeadline 15 s on receipt, stream open | 1 | 1 | 1,9 |
+| ModifyAckDeadline 15 s on receipt, stream open | 2 | 2 | 16,6 |
+| ModifyAckDeadline 15 s on receipt, stream open | 3 | 3 | 16,0 |
+| ModifyAckDeadline 15 s on receipt, then stream closed and reopened after 30 s | 1 | 1 | 1,9 |
+| ModifyAckDeadline 15 s on receipt, then stream closed and reopened after 30 s | 2 | 1 | 30,7 |
+| ModifyAckDeadline 15 s on receipt, then stream closed and reopened after 30 s | 3 | 3 | 30,7 |
+| ModifyAckDeadline 60 s on receipt (pump renewal), stream open | 1 | 1 | 2,0 |
+| ModifyAckDeadline 60 s on receipt (pump renewal), stream open | 2 | 2 | 61,4 |
+| ModifyAckDeadline 60 s on receipt (pump renewal), stream open | 3 | 3 | 61,0 |
+| no ModifyAckDeadline, stream closed and reopened at once | 1 | 1 | 1,9 |
+| no ModifyAckDeadline, stream closed and reopened at once | 2 | 1 | 10,5 |
+| no ModifyAckDeadline, stream closed and reopened at once | 3 | 1 | 11,0 |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | - | - | FAILED Status(StatusCode="Unavailable", Detail="The service was unable to fulfill your request. Please try again. [code=8a75]") |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | 1 | 1 | 1,9 |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | 2 | - | none within 8 min |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | - | - | FAILED Status(StatusCode="Unavailable", Detail="The service was unable to fulfill your request. Please try again. [code=8a75]") |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | 1 | 1 | 1,8 |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | 2 | - | none within 8 min |
+| unary Pull, subscription deadline 10 s, no ModifyAckDeadline | 1 | 1 | 3,1 |
+| unary Pull, subscription deadline 10 s, no ModifyAckDeadline | 2 | 2 | 10,7 |
+| unary Pull, subscription deadline 10 s, no ModifyAckDeadline | 3 | 3 | 10,5 |

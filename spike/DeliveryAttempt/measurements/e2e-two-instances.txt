@@ -1,0 +1,12 @@
+| Message | Deliveries until the first MoveToError | delivery_attempt at that delivery | Instance switches | DelayedDeliveriesPerformed went backwards |
+|---|---:|---:|---:|---|
+| …086697 | 25 | 25 | 2 | yes |
+| …273853 | 40 | 40 | 12 | yes |
+| …377162 | 39 | 39 | 12 | yes |
+| …788043 | 31 | 31 | 8 | yes |
+| …272488 | 25 | 25 | 2 | yes |
+| …085726 | 29 | 29 | 4 | yes |
+| …294495 | 29 | 29 | 6 | yes |
+| …126028 | 29 | 29 | 8 | yes |
+| …126148 | 31 | 31 | 8 | yes |
+| …514005 | 31 | 31 | 8 | yes |

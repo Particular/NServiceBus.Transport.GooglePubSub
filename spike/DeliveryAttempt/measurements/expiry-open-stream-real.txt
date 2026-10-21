@@ -1,0 +1,12 @@
+| Variant | Delivery | delivery_attempt | Seconds after previous delivery |
+|---|---:|---:|---:|
+| stream deadline 10 s, stream open, no ModifyAckDeadline | 1 | 1 | 1,9 (stream 1, 1,9 s after publish) |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | 2 | 1 | 74,9 (stream 2, 76,8 s after publish) |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | 3 | 1 | 96,6 (stream 3, 173,4 s after publish) |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | stream 1 ended | Unavailable | 75,1 s after publish |
+| stream deadline 10 s, stream open, no ModifyAckDeadline | stream 2 ended | Unavailable | 171,8 s after publish |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | 1 | 1 | 1,9 (stream 1, 1,9 s after publish) |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | 2 | 1 | 123,1 (stream 2, 125,1 s after publish) |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | 3 | 1 | 68,3 (stream 3, 193,4 s after publish) |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | stream 1 ended | Unavailable | 123,4 s after publish |
+| stream deadline 60 s, stream open, no ModifyAckDeadline | stream 2 ended | Unavailable | 191,8 s after publish |

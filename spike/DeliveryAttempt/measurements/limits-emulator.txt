@@ -1,0 +1,24 @@
+## Allowed values of max_delivery_attempts
+| unset | accepted | read back as 5 |
+| 0 | accepted | read back as 5 |
+| 4 | OutOfRange | The value for max_delivery_attempts is too small. You passed 4 in the request, but the minimum value is 5. |
+| 5 | accepted | read back as 5 |
+| 100 | accepted | read back as 100 |
+| 101 | OutOfRange | The value for max_delivery_attempts is too large. You passed 101 in the request, but the maximum value is 100. |
+| dead-letter topic equal to the source topic | accepted | |
+## Without the service agent's roles (max_delivery_attempts = 5)
+Nacked 9 times, then acknowledged. delivery_attempt values: 1, 2, 3, 4, 5. Forwarded: 1.
+## At the limit (max_delivery_attempts = 5)
+| Action | delivery_attempt values seen | Forwarded | CloudPubSubDeadLetterSourceDeliveryCount | Forwarded after last delivery |
+|---|---|---|---:|---:|
+| nack | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 0,1 s |
+| nack | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 0,1 s |
+| nack | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 0,1 s |
+| delay | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 5,0 s |
+| delay | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 5,0 s |
+| delay | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 5,0 s |
+| expire | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 10,0 s |
+| expire | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 10,0 s |
+| expire | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 10,0 s |
+Forwarded attributes: action, CloudPubSubDeadLetterSourceDeliveryCount, CloudPubSubDeadLetterSourceSubscription, CloudPubSubDeadLetterSourceSubscriptionProject, CloudPubSubDeadLetterSourceTopicPublishTime, probe; delivery_attempt on the dead-letter subscription: 0
+--- End of stack trace from previous location ---

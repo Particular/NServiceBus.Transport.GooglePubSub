@@ -1,0 +1,16 @@
+Published at 2026-10-21T11:48:19.8676610+00:00
+ret-nack2: delivery_attempt 1, nack
+ret-nack2: delivery_attempt 2, nack
+ret-control: delivery_attempt 1, nack
+ret-control: delivery_attempt 2, nack
+ret-control: delivery_attempt 3, nack
+ret-control: delivery_attempt 4, nack
+ret-control: delivery_attempt 5, nack
+ret-held: lease renewed until age 12,1 min, 0 renewal errors; now released with a nack
+Drain at age 13.7 min:
+ret-never: 0 messages
+ret-nack2: 0 messages
+ret-held: 0 messages
+ret-control: 0 messages
+ret-dlt: 1 messages
+  delivery_attempt 0, published 2026-10-21T11:48:28.7050000+00:00, attributes CloudPubSubDeadLetterSourceSubscription=spike-da-ret1-ret-control, CloudPubSubDeadLetterSourceDeliveryCount=5, CloudPubSubDeadLetterSourceTopicPublishTime=2026-10-21T11:48:19.84+00:00

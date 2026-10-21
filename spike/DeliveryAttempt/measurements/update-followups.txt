@@ -1,0 +1,8 @@
+upd4 (gcloud update):
+fresh: delivery_attempt values 1, 2, 3, 4, 5 (then forwarded)
+gcloud: before update 0, 0, 0; after update 1, 1, 1, 2, 2, 3, 2, 4 (two messages interleaved)
+upd6 (API update, no stream open): before 0, 0, 0; after 1, 1, 2, 2, 3, 3, 4, 4 (two messages)
+upd8 (API update with a stream open): during  delivery_attempt values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0; 25 s after  delivery_attempt values 0, 0, 0, 0, 0, 0, 0, 0
+upd9 (API update, no stream open): before  delivery_attempt values 0, 0, 0; 25 s after  delivery_attempt values 0, 0, 0, 0, 0, 0, 0, 0
+Rechecked at 12:34:56 UTC: upd1, upd3, upd6, upd7 count (1, 1, 1, 2); upd8 and upd9 (updated 12:33:28) report 0, 0, 0, 0
+Rechecked at 12:39:31 UTC: upd8 and upd9 count (1, 1, 1, 1)

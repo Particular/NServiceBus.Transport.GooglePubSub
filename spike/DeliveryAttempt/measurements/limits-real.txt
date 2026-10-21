@@ -1,0 +1,46 @@
+## Allowed values of max_delivery_attempts
+| unset | accepted | read back as 5 |
+| 0 | accepted | read back as 5 |
+| 4 | InvalidArgument | The value for max_delivery_attempts is too small. You passed 4 in the request, but the minimum value is 5. |
+| 5 | accepted | read back as 5 |
+| 100 | accepted | read back as 100 |
+| 101 | InvalidArgument | The value for max_delivery_attempts is too large. You passed 101 in the request, but the maximum value is 100. |
+| dead-letter topic equal to the source topic | accepted | |
+## Without the service agent's roles (max_delivery_attempts = 5)
+Nacked 9 times, then acknowledged. delivery_attempt values: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10. Forwarded: 0.
+## Updating an existing subscription
+| Phase | delivery_attempt |
+|---|---:|
+| no policy | 0 |
+| no policy | 0 |
+| no policy | 0 |
+| policy added (max 100) | |
+| after adding | 0 |
+| after adding | 0 |
+| after adding | 0 |
+| after adding | 0 |
+| after adding | 0 |
+| after adding | 0 |
+| policy removed | |
+| after removing | 0 |
+| after removing | 0 |
+| after removing | 0 |
+| after removing | 0 |
+| policy added again | |
+| after adding again | 0 |
+| after adding again | 0 |
+| after adding again | 0 |
+| after adding again | 0 |
+## At the limit (max_delivery_attempts = 5)
+| Action | delivery_attempt values seen | Forwarded | CloudPubSubDeadLetterSourceDeliveryCount | Forwarded after last delivery |
+|---|---|---|---:|---:|
+| nack | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 0,7 s |
+| nack | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 0,7 s |
+| nack | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 0,5 s |
+| delay | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 6,3 s |
+| delay | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 6,2 s |
+| delay | 1, 2, 3, 4, 5 | yes, new message ID | 5 | 6,3 s |
+| expire | 1 | no | - | - |
+| expire | 1 | no | - | - |
+| expire | 1 | no | - | - |
+Forwarded attributes: action, CloudPubSubDeadLetterSourceDeliveryCount, CloudPubSubDeadLetterSourceSubscription, CloudPubSubDeadLetterSourceSubscriptionProject, CloudPubSubDeadLetterSourceTopicPublishTime, probe; delivery_attempt on the dead-letter subscription: 0

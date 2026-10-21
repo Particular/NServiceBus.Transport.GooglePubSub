@@ -1,0 +1,40 @@
+| Scenario | Step | Message | delivery_attempt | Note |
+|---|---|---|---:|---|
+| AcknowledgeFails | 01 | …336714 | 1 | Acknowledge failed with DeadlineExceeded |
+| AcknowledgeFails | 99 | - | -1 | FAILED: TimeoutException: AcknowledgeFails: no delivery within 90 s |
+| DelayedRetry | 01 | …677160 | 1 | ModifyAckDeadline 5 s; 1,9 s after previous completion |
+| DelayedRetry | 02 | …677160 | 2 | ModifyAckDeadline 5 s; 6,6 s after previous completion |
+| DelayedRetry | 03 | …677160 | 3 | ModifyAckDeadline 5 s; 6,0 s after previous completion |
+| DelayedRetry | 04 | …677160 | 4 | ack; 6,0 s after previous completion |
+| LeaseExpiry | 01 | …889790 | 1 | received; renewed with ModifyAckDeadline 15 s four times, 5 s apart, then not renewed |
+| LeaseExpiry | 02 | …889790 | 2 | redelivered 1,3 s after the last deadline; not renewed (stream deadline 10 s) |
+| LeaseExpiry | 99 | - | -1 | FAILED: TimeoutException: LeaseExpiry: no delivery within 90 s |
+| LeaseKeptAcrossReconnect | 01 | …850481 | 1 | received; stream closed and reopened 3 times over 60 s while the lease was renewed every 5 s |
+| LeaseKeptAcrossReconnect | 02 | - | 0 | no redelivery while the lease was renewed; then nack |
+| LeaseKeptAcrossReconnect | 03 | …850481 | 2 | after the nack; ack |
+| Nack | 01 | …458714 | 1 | nack (ModifyAckDeadline 0); 2,5 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 02 | …458714 | 2 | nack (ModifyAckDeadline 0); 0,5 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 03 | …458714 | 3 | nack (ModifyAckDeadline 0); 0,5 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 04 | …458714 | 4 | nack (ModifyAckDeadline 0); 0,5 s after previous completion; googclient_deliveryattempt attribute: False |
+| Nack | 05 | …458714 | 5 | ack; 0,5 s after previous completion; googclient_deliveryattempt attribute: False |
+| NoDeadLetterPolicy | 01 | …184605 | 0 | attribute googclient_deliveryattempt present: False; then nack |
+| NoDeadLetterPolicy | 02 | …184605 | 0 | attribute googclient_deliveryattempt present: False; then nack |
+| ShutdownNack | 01 | …513425 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | …513426 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | …513427 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | …513428 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 01 | …513429 | 1 | received, stream canceled, then nack |
+| ShutdownNack | 02 | …513425 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | …513426 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | …513427 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | …513428 | 2 | received by a new pump (new ClientId); ack |
+| ShutdownNack | 02 | …513429 | 2 | received by a new pump (new ClientId); ack |
+| StaleAcknowledge | 01 | …293908 | 1 | received; not completed |
+| StaleAcknowledge | 99 | - | -1 | FAILED: TimeoutException: StaleAcknowledge: no delivery within 90 s |
+| StreamCloseWithoutCompletion | 01 | …331424 | 1 | received; stream canceled without completion or renewal (stream deadline 60 s) |
+| StreamCloseWithoutCompletion | 01 | …331425 | 1 | received; stream canceled without completion or renewal (stream deadline 60 s) |
+| StreamCloseWithoutCompletion | 01 | …331426 | 1 | received; stream canceled without completion or renewal (stream deadline 60 s) |
+| StreamCloseWithoutCompletion | 02 | …331424 | 1 | redelivered on the reconnected stream 61,4 s after the close; ack |
+| StreamCloseWithoutCompletion | 02 | …331425 | 1 | redelivered on the reconnected stream 61,4 s after the close; ack |
+| StreamCloseWithoutCompletion | 02 | …331426 | 1 | redelivered on the reconnected stream 61,4 s after the close; ack |
+Completed in 145 s. Emulator: False
