@@ -23,7 +23,8 @@ public class GooglePubSubTransport : TransportDefinition
     public GooglePubSubTransport(GooglePubSubTransportOptions? options = null)
         : base(
             defaultTransactionMode: TransportTransactionMode.ReceiveOnly,
-            supportsDelayedDelivery: false,
+            // Delayed retries only. Delayed sends and saga timeouts throw NotSupportedException.
+            supportsDelayedDelivery: true,
             supportsPublishSubscribe: true,
             supportsTTBR: false)
     {
@@ -39,6 +40,8 @@ public class GooglePubSubTransport : TransportDefinition
             EmulatorDetection = options.EmulatorDetection,
             MaxAutoLeaseRenewalDuration = options.MaxAutoLeaseRenewalDuration
         };
+
+        EnableEndpointFeature<AckDeadlineDelayedRetryFeature>();
     }
 
     /// <summary>
