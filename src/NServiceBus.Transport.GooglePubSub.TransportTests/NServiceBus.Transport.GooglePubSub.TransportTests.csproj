@@ -17,10 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The log assertion in When_on_error_throws cannot see transport log output. See docs/logging.md. -->
     <PackageReference Include="NServiceBus.TransportTests.Sources" Version="10.2.9" GeneratePathProperty="true" />
   </ItemGroup>
 
-  <!-- The log assertion in When_on_error_throws cannot see transport log output. See docs/logging.md. -->
   <ItemGroup Condition="'$(PkgNServiceBus_TransportTests_Sources)' != ''">
     <!-- Replaced by a local copy that uses a non-empty marker header, because Pub/Sub drops empty attributes. See docs/message-headers.md.
          Remove this item and the local copy once NServiceBus.TransportTests.Sources 10.3.0 is released and referenced. -->
