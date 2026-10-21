@@ -56,9 +56,8 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
                 if (result == ErrorHandleResult.Handled
                     && retentionPolicy is not null
                     && transportTransaction.TryGet(out PendingDelayedRetry? pending)
-                    && !transportTransaction.Get<MessageRetention>().CanDelay(pending.Delay))
+                    && await retentionPolicy.MoveToErrorIfRetryCannotBeScheduled(errorContext, pending, cancellationToken).ConfigureAwait(false))
                 {
-                    await retentionPolicy.MoveToError(errorContext, cancellationToken).ConfigureAwait(false);
                     transportTransaction.Remove<PendingDelayedRetry>();
                 }
             }

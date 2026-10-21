@@ -13,6 +13,7 @@ using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Extensibility;
 using NServiceBus.Features;
@@ -28,6 +29,7 @@ using NUnit.Framework;
 public class CoreDelayedRetryContractTests
 {
     FakeTransport transport = null!;
+    CapturingLogger logger = null!;
     ServiceProvider serviceProvider = null!;
     IHostedService[] hostedServices = [];
     MeterListener meterListener = null!;
@@ -40,6 +42,7 @@ public class CoreDelayedRetryContractTests
         retryAttempts.Clear();
         delayedRetryMeasurements = 0;
         DelayedSendHandler.Exceptions.Clear();
+        RequestedDelay = null;
 
         meterListener = new MeterListener
         {
@@ -54,34 +57,9 @@ public class CoreDelayedRetryContractTests
         meterListener.SetMeasurementEventCallback<long>((_, value, _, _) => Interlocked.Add(ref delayedRetryMeasurements, value));
         meterListener.Start();
 
-        transport = new FakeTransport();
-
-        var configuration = new EndpointConfiguration("DelayedRetryContract");
-        configuration.UseTransport(transport);
-        configuration.UseSerialization<SystemJsonSerializer>();
-        configuration.AssemblyScanner().Disable = true;
-        configuration.AddHandler<FailingHandler>();
-        configuration.AddHandler<DelayedSendHandler>();
-        configuration.EnableFeature<TestSatelliteFeature>();
-        configuration.SendFailedMessagesTo("error");
-
-        var recoverability = configuration.Recoverability();
-        recoverability.Immediate(settings => settings.NumberOfRetries(0));
-        recoverability.Delayed(settings =>
-        {
-            settings.NumberOfRetries(2);
-            settings.TimeIncrease(TimeSpan.FromSeconds(5));
-            settings.OnMessageBeingRetried((message, _) =>
-            {
-                retryAttempts.Enqueue(message.RetryAttempt);
-                return Task.CompletedTask;
-            });
-        });
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNServiceBusEndpoint(configuration);
-        serviceProvider = services.BuildServiceProvider();
+        logger = new CapturingLogger();
+        transport = new FakeTransport(logger);
+        serviceProvider = BuildEndpoint(CreateConfiguration(transport, numberOfDelayedRetries: 2, TimeSpan.FromSeconds(5)), logger);
         hostedServices = [.. serviceProvider.GetServices<IHostedService>()];
 
         // Runs the lifecycle in the order the generic host does.
@@ -100,6 +78,48 @@ public class CoreDelayedRetryContractTests
             await hostedService.StartedAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
+
+    EndpointConfiguration CreateConfiguration(FakeTransport fakeTransport, int numberOfDelayedRetries, TimeSpan timeIncrease)
+    {
+        var configuration = new EndpointConfiguration("DelayedRetryContract");
+        configuration.UseTransport(fakeTransport);
+        configuration.UseSerialization<SystemJsonSerializer>();
+        configuration.AssemblyScanner().Disable = true;
+        configuration.AddHandler<FailingHandler>();
+        configuration.AddHandler<DelayedSendHandler>();
+        configuration.EnableFeature<TestSatelliteFeature>();
+        configuration.SendFailedMessagesTo("error");
+
+        var recoverability = configuration.Recoverability();
+        recoverability.Immediate(settings => settings.NumberOfRetries(0));
+        recoverability.Delayed(settings =>
+        {
+            settings.NumberOfRetries(numberOfDelayedRetries);
+            settings.TimeIncrease(timeIncrease);
+            settings.OnMessageBeingRetried((message, _) =>
+            {
+                retryAttempts.Enqueue(message.RetryAttempt);
+                return Task.CompletedTask;
+            });
+        });
+        recoverability.CustomPolicy(Policy);
+
+        return configuration;
+    }
+
+    static ServiceProvider BuildEndpoint(EndpointConfiguration configuration, CapturingLogger logger)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logger));
+        services.AddNServiceBusEndpoint(configuration);
+        return services.BuildServiceProvider();
+    }
+
+    // Lets a test request a delay that the configured default policy cannot produce.
+    static TimeSpan? RequestedDelay;
+
+    static RecoverabilityAction Policy(RecoverabilityConfig config, ErrorContext errorContext) =>
+        RequestedDelay is { } delay ? RecoverabilityAction.DelayedRetry(delay) : DefaultRecoverabilityPolicy.Invoke(config, errorContext);
 
     [TearDown]
     public async Task StopEndpoint()
@@ -121,6 +141,7 @@ public class CoreDelayedRetryContractTests
 
         await serviceProvider.DisposeAsync().ConfigureAwait(false);
         meterListener.Dispose();
+        logger.Dispose();
     }
 
     [Test]
@@ -201,18 +222,96 @@ public class CoreDelayedRetryContractTests
         {
             Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
             Assert.That(transport.DispatchedOperations.Single().Destination, Is.EqualTo("error"));
-            Assert.That(transport.DispatchedOperations.Single().Message.Headers[Faults.FaultsHeaderKeys.Message], Does.Contain("remaining Pub/Sub retention"));
+            Assert.That(transport.DispatchedOperations.Single().Message.Headers[Faults.FaultsHeaderKeys.Message], Is.EqualTo(HandlerExceptionMessage(satellite)));
             Assert.That(transport.DispatchedOperations.Single().Properties.DelayDeliveryWith, Is.Null);
+            Assert.That(logger.Warnings, Has.Exactly(1).Contains("remaining Pub/Sub retention"));
             Assert.That(retryAttempts, Is.Empty);
             Assert.That(Interlocked.Read(ref delayedRetryMeasurements), Is.Zero);
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task DelayOverMax_MovesToErrorWithTheHandlerException(bool satellite)
+    {
+        RequestedDelay = TimeSpan.FromSeconds(601);
+        var receiver = satellite ? transport.SatelliteReceiver : transport.Receiver;
+
+        var outcome = await receiver.Deliver(Message<FailingMessage>()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            var sent = transport.DispatchedOperations.Single();
+            Assert.That(sent.Destination, Is.EqualTo("error"));
+            Assert.That(sent.Message.Headers[Faults.FaultsHeaderKeys.ExceptionType], Is.EqualTo(typeof(InvalidOperationException).FullName));
+            Assert.That(sent.Message.Headers[Faults.FaultsHeaderKeys.Message], Is.EqualTo(HandlerExceptionMessage(satellite)));
+            Assert.That(sent.Properties.DelayDeliveryWith, Is.Null);
+            Assert.That(logger.Warnings, Has.Exactly(1).Contains("600 seconds"));
+            Assert.That(retryAttempts, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task DelayedRetriesConfigurationOverMax_FailsAtStartup()
+    {
+        using var startupLogger = new CapturingLogger();
+        var configuration = CreateConfiguration(new FakeTransport(startupLogger), numberOfDelayedRetries: 3, TimeSpan.FromSeconds(201));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAndStop(configuration, startupLogger, CancellationToken.None)).ConfigureAwait(false);
+
+        // Also fails if core renames the setting keys the transport reads.
+        Assert.That(exception!.Message, Does.Contain("3 retries").And.Contain("00:03:21"));
+    }
+
+    [Test]
+    public async Task SendOnlyEndpoint_IgnoresDelayedRetriesConfiguration()
+    {
+        using var startupLogger = new CapturingLogger();
+        var configuration = new EndpointConfiguration("DelayedRetryContractSendOnly");
+        configuration.UseTransport(new FakeTransport(startupLogger));
+        configuration.UseSerialization<SystemJsonSerializer>();
+        configuration.AssemblyScanner().Disable = true;
+        configuration.SendOnly();
+        configuration.Recoverability().Delayed(settings => settings.NumberOfRetries(3).TimeIncrease(TimeSpan.FromSeconds(201)));
+
+        await StartAndStop(configuration, startupLogger, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    static async Task StartAndStop(EndpointConfiguration configuration, CapturingLogger startupLogger, CancellationToken cancellationToken)
+    {
+        var provider = BuildEndpoint(configuration, startupLogger);
+        try
+        {
+            var services = provider.GetServices<IHostedService>().ToArray();
+            foreach (var hostedService in services.OfType<IHostedLifecycleService>())
+            {
+                await hostedService.StartingAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var hostedService in services)
+            {
+                await hostedService.StartAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var hostedService in services.Reverse())
+            {
+                await hostedService.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await provider.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    static string HandlerExceptionMessage(bool satellite) => satellite ? "Simulated satellite failure" : "Simulated failure";
+
     sealed class TestSatelliteFeature : Feature
     {
         protected override void Setup(FeatureConfigurationContext context) =>
             context.AddSatelliteReceiver("retry-satellite", new QueueAddress("satellite-input"), PushRuntimeSettings.Default,
-                (config, error) => DefaultRecoverabilityPolicy.Invoke(config, error),
+                Policy,
                 (_, _, _) => throw new InvalidOperationException("Simulated satellite failure"));
     }
 
@@ -270,8 +369,13 @@ public class CoreDelayedRetryContractTests
 
     sealed class FakeTransport : TransportDefinition
     {
-        public FakeTransport() : base(TransportTransactionMode.ReceiveOnly, supportsDelayedDelivery: true, supportsPublishSubscribe: true, supportsTTBR: false) =>
+        readonly CapturingLogger logger;
+
+        public FakeTransport(CapturingLogger logger) : base(TransportTransactionMode.ReceiveOnly, supportsDelayedDelivery: true, supportsPublishSubscribe: true, supportsTTBR: false)
+        {
+            this.logger = logger;
             EnableEndpointFeature<AckDeadlineDelayedRetryFeature>();
+        }
 
         public FakeReceiver Receiver { get; private set; } = null!;
 
@@ -282,9 +386,10 @@ public class CoreDelayedRetryContractTests
         public override Task<TransportInfrastructure> Initialize(HostSettings hostSettings, ReceiveSettings[] receivers, string[] sendingAddresses, CancellationToken cancellationToken = default)
         {
             var fakeReceivers = receivers.Select(r => new FakeReceiver(r.Id, r.ReceiveAddress.BaseAddress, hostSettings.CriticalErrorAction)).ToArray();
-            Receiver = fakeReceivers.Single(r => r.ReceiveAddress == "DelayedRetryContract");
-            SatelliteReceiver = fakeReceivers.Single(r => r.ReceiveAddress == "satellite-input");
-            return Task.FromResult<TransportInfrastructure>(new FakeInfrastructure(fakeReceivers, DispatchedOperations));
+            // A send-only endpoint has no receivers.
+            Receiver = fakeReceivers.SingleOrDefault(r => r.ReceiveAddress == "DelayedRetryContract")!;
+            SatelliteReceiver = fakeReceivers.SingleOrDefault(r => r.ReceiveAddress == "satellite-input")!;
+            return Task.FromResult<TransportInfrastructure>(new FakeInfrastructure(fakeReceivers, DispatchedOperations, logger));
         }
 
         public override IReadOnlyCollection<TransportTransactionMode> GetSupportedTransactionModes() => [TransportTransactionMode.ReceiveOnly];
@@ -292,13 +397,13 @@ public class CoreDelayedRetryContractTests
 
     sealed class FakeInfrastructure : TransportInfrastructure
     {
-        public FakeInfrastructure(FakeReceiver[] receivers, ConcurrentQueue<UnicastTransportOperation> dispatchedOperations)
+        public FakeInfrastructure(FakeReceiver[] receivers, ConcurrentQueue<UnicastTransportOperation> dispatchedOperations, CapturingLogger logger)
         {
             Dispatcher = new FakeDispatcher(dispatchedOperations);
             Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
             foreach (var receiver in receivers)
             {
-                var policy = new SubscriptionRetentionPolicy("error", Dispatcher, NullLogger.Instance, TimeProvider.System);
+                var policy = new SubscriptionRetentionPolicy("error", Dispatcher, logger, TimeProvider.System);
                 policy.Configure("subscription", new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
                 receiver.RetentionPolicy = policy;
             }

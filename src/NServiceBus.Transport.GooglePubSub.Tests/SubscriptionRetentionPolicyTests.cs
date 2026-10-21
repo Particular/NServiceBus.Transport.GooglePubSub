@@ -2,12 +2,14 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Faults;
 using NUnit.Framework;
@@ -106,15 +108,23 @@ public class SubscriptionRetentionPolicyTests
         });
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task Processor_ForwardsUnsafeRetryBeforeAcknowledging(bool publishFails)
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task Processor_ForwardsUnsafeRetryBeforeAcknowledging(bool publishFails, bool delayOverMax)
     {
         var dispatcher = new RecordingDispatcher { Fail = publishFails };
-        var policy = CreatePolicy(dispatcher);
+        var logger = new CapturingLogger();
+        var policy = CreatePolicy(dispatcher, logger);
         policy.Configure("input", Subscription(TimeSpan.FromDays(7)));
         var message = Message();
-        message.PublishTime = Timestamp.FromDateTimeOffset(Now.AddDays(-7).AddSeconds(35));
+        var delay = delayOverMax ? TimeSpan.FromSeconds(601) : TimeSpan.FromSeconds(5);
+        if (!delayOverMax)
+        {
+            message.PublishTime = Timestamp.FromDateTimeOffset(Now.AddDays(-7).AddSeconds(35));
+        }
+
         var criticalErrors = 0;
         Dictionary<string, string>? redeliveredHeaders = null;
         var processor = new MessageProcessor("input",
@@ -130,7 +140,7 @@ public class SubscriptionRetentionPolicyTests
             },
             (context, _) =>
             {
-                context.TransportTransaction.Set(new PendingDelayedRetry(TimeSpan.FromSeconds(5), new Dictionary<string, string>
+                context.TransportTransaction.Set(new PendingDelayedRetry(delay, new Dictionary<string, string>
                 {
                     [Headers.DelayedRetries] = "1",
                     [Headers.DelayedRetriesTimestamp] = DateTimeOffsetHelper.ToWireFormattedString(Now)
@@ -152,8 +162,10 @@ public class SubscriptionRetentionPolicyTests
             Assert.That(sent.Message.Headers["custom"], Is.EqualTo("original"));
             Assert.That(sent.Message.Headers, Does.Not.ContainKey(Headers.DelayedRetries));
             Assert.That(sent.Message.Headers[FaultsHeaderKeys.FailedQ], Is.EqualTo("input"));
-            Assert.That(sent.Message.Headers[FaultsHeaderKeys.Message], Does.Contain("remaining Pub/Sub retention"));
+            Assert.That(sent.Message.Headers[FaultsHeaderKeys.ExceptionType], Is.EqualTo(typeof(InvalidOperationException).FullName));
+            Assert.That(sent.Message.Headers[FaultsHeaderKeys.Message], Is.EqualTo("Handler failed"));
             Assert.That(sent.Properties.DelayDeliveryWith, Is.Null);
+            Assert.That(logger.Warnings.Single(), Does.Contain("native-id").And.Contain(delayOverMax ? "600 seconds" : "remaining Pub/Sub retention"));
         });
 
         redeliveredHeaders = [];
@@ -161,8 +173,8 @@ public class SubscriptionRetentionPolicyTests
         Assert.That(redeliveredHeaders, Does.Not.ContainKey(Headers.DelayedRetries), "An unsafe retry must not advance the retry state");
     }
 
-    static SubscriptionRetentionPolicy CreatePolicy(IMessageDispatcher dispatcher) =>
-        new("error", dispatcher, NullLogger.Instance, new FixedTimeProvider(Now));
+    static SubscriptionRetentionPolicy CreatePolicy(IMessageDispatcher dispatcher, ILogger? logger = null) =>
+        new("error", dispatcher, logger ?? NullLogger.Instance, new FixedTimeProvider(Now));
 
     static Subscription Subscription(TimeSpan retention) => new() { MessageRetentionDuration = Duration.FromTimeSpan(retention) };
 

@@ -37,6 +37,8 @@ public class DispatcherTests
     [TestCase(0)]
     [TestCase(1200)]
     [TestCase(600_000)]
+    [TestCase(600_001)]
+    [TestCase(601_000)]
     public async Task SatelliteRetry_CapturesDelayAndHeaders(int delayMilliseconds)
     {
         var dispatcher = await CreateDispatcher(CancellationToken.None).ConfigureAwait(false);
@@ -56,23 +58,6 @@ public class DispatcherTests
             Assert.That(pending.RetryHeaders[Headers.DelayedRetriesTimestamp], Is.EqualTo(message.Headers[Headers.DelayedRetriesTimestamp]));
             Assert.That(pending.RetryHeaders[Headers.StartNewTrace], Is.EqualTo(bool.TrueString));
             Assert.That(pending.RetryHeaders, Is.EquivalentTo(message.Headers));
-        });
-    }
-
-    [TestCase(600_001)]
-    [TestCase(601_000)]
-    public async Task SatelliteRetry_RejectsDelayOverMax(int delayMilliseconds)
-    {
-        var dispatcher = await CreateDispatcher(CancellationToken.None).ConfigureAwait(false);
-        var transaction = RecoveringTransaction();
-
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => dispatcher.Dispatch(
-            RetryOperations(RetryCopy(), TimeSpan.FromMilliseconds(delayMilliseconds)), transaction)).ConfigureAwait(false);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(exception!.Message, Does.Contain("600 seconds"));
-            Assert.That(transaction.TryGet(out PendingDelayedRetry? _), Is.False);
         });
     }
 

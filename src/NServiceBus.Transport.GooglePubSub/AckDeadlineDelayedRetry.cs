@@ -43,20 +43,21 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
         return [];
     }
 
-    internal static void ValidateDelay(TimeSpan delay, string messageId)
+    /// <summary>
+    /// Throws when the default policy's longest delayed retry, the last one, exceeds <see cref="MaxDelay"/>.
+    /// </summary>
+    internal static void ValidateConfiguration(int numberOfRetries, TimeSpan timeIncrease)
     {
-        if (delay > MaxDelay)
+        if (numberOfRetries > 0 && timeIncrease > MaxDelay / numberOfRetries)
         {
-            throw new NotSupportedException(
-                $"The Google Pub/Sub transport supports delayed retries of up to {MaxDelay.TotalSeconds} seconds, but the recoverability policy requested a delay of {delay} for message '{messageId}'. " +
-                "Reduce the delayed retries time increase or the number of delayed retries, or change the custom recoverability policy.");
+            throw new InvalidOperationException(
+                $"The Google Pub/Sub transport supports delayed retries of up to {MaxDelay.TotalSeconds} seconds, but the delayed retries configuration of {numberOfRetries} retries with a time increase of {timeIncrease} requests a last delay of {TimeSpan.FromTicks(timeIncrease.Ticks * numberOfRetries)}. " +
+                "Reduce the number of delayed retries or the time increase with 'endpointConfiguration.Recoverability().Delayed(...)'.");
         }
     }
 
     internal static PendingDelayedRetry CreatePendingRetry(TimeSpan delay, OutgoingMessage retryCopy)
     {
-        ValidateDelay(delay, retryCopy.MessageId);
-
         if (!retryCopy.Headers.ContainsKey(Headers.DelayedRetries)
             || !retryCopy.Headers.ContainsKey(Headers.DelayedRetriesTimestamp))
         {

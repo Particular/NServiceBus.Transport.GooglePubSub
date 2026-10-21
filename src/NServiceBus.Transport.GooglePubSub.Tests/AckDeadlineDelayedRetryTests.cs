@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
+using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Pipeline;
 using NUnit.Framework;
 
@@ -17,7 +18,7 @@ public class AckDeadlineDelayedRetryTests
     {
         var context = new FakeRecoverabilityContext(RecoverabilityAction.DelayedRetry(TimeSpan.FromSeconds(10)));
 
-        await new AckDeadlineDelayedRetryBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
+        await CreateBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
 
         Assert.That(context.RecoverabilityAction, Is.TypeOf<AckDeadlineDelayedRetry>());
         Assert.That(((DelayedRetry)context.RecoverabilityAction).Delay, Is.EqualTo(TimeSpan.FromSeconds(10)));
@@ -28,29 +29,49 @@ public class AckDeadlineDelayedRetryTests
     {
         var context = new FakeRecoverabilityContext(RecoverabilityAction.DelayedRetry(TimeSpan.FromSeconds(600)));
 
-        await new AckDeadlineDelayedRetryBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
+        await CreateBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
 
         Assert.That(context.RecoverabilityAction, Is.TypeOf<AckDeadlineDelayedRetry>());
     }
 
     [TestCase(601_000)]
     [TestCase(600_001)]
-    public async Task Behavior_RejectsDelayOverMax(int delayMilliseconds)
+    public async Task Behavior_MovesDelayOverMaxToErrorAndWarns(int delayMilliseconds)
     {
         var context = new FakeRecoverabilityContext(RecoverabilityAction.DelayedRetry(TimeSpan.FromMilliseconds(delayMilliseconds)));
+        var logger = new CapturingLogger();
         var nextInvoked = false;
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => new AckDeadlineDelayedRetryBehavior().Invoke(context, () =>
+        await new AckDeadlineDelayedRetryBehavior(logger).Invoke(context, () =>
         {
             nextInvoked = true;
             return Task.CompletedTask;
-        })).ConfigureAwait(false);
+        }).ConfigureAwait(false);
 
         Assert.Multiple(() =>
         {
-            Assert.That(exception!.Message, Does.Contain("600 seconds").And.Contain("message-id"));
-            Assert.That(nextInvoked, Is.False);
+            Assert.That(context.RecoverabilityAction, Is.TypeOf<MoveToError>());
+            Assert.That(((MoveToError)context.RecoverabilityAction).ErrorQueue, Is.EqualTo("error"));
+            Assert.That(context.Metadata, Is.Empty, "The handler's exception information must reach the error queue unchanged");
+            Assert.That(logger.Warnings.Single(), Does.Contain("message-id").And.Contain("600 seconds"));
+            Assert.That(nextInvoked, Is.True);
         });
+    }
+
+    [TestCase(1, 600)]
+    [TestCase(3, 200)]
+    [TestCase(0, 10_000)]
+    public void ValidateConfiguration_AcceptsLastDelayUpToMax(int numberOfRetries, int timeIncreaseSeconds) =>
+        Assert.DoesNotThrow(() => AckDeadlineDelayedRetry.ValidateConfiguration(numberOfRetries, TimeSpan.FromSeconds(timeIncreaseSeconds)));
+
+    [TestCase(1, 601)]
+    [TestCase(3, 201)]
+    [TestCase(int.MaxValue, 1)]
+    public void ValidateConfiguration_RejectsLastDelayOverMax(int numberOfRetries, int timeIncreaseSeconds)
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() => AckDeadlineDelayedRetry.ValidateConfiguration(numberOfRetries, TimeSpan.FromSeconds(timeIncreaseSeconds)));
+
+        Assert.That(exception!.Message, Does.Contain("600 seconds").And.Contain("Recoverability().Delayed"));
     }
 
     [TestCaseSource(nameof(OtherActions))]
@@ -58,10 +79,12 @@ public class AckDeadlineDelayedRetryTests
     {
         var context = new FakeRecoverabilityContext(action);
 
-        await new AckDeadlineDelayedRetryBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
+        await CreateBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
 
         Assert.That(context.RecoverabilityAction, Is.SameAs(action));
     }
+
+    static AckDeadlineDelayedRetryBehavior CreateBehavior() => new(NullLogger.Instance);
 
     static IEnumerable<RecoverabilityAction> OtherActions()
     {
