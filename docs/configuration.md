@@ -59,11 +59,11 @@ See Microsoft's [options pattern guidance](https://learn.microsoft.com/en-us/dot
 
 Every receiving subscription must have message retention greater than 24 hours. The installer creates subscriptions with seven-day retention. Existing subscriptions are not modified.
 
-Before starting each subscription pump, the transport reads `MessageRetentionDuration` with `GetSubscription`. This includes externally provisioned subscriptions and event subscriptions added at runtime. The receiving identity needs `pubsub.subscriptions.get`, even when installers are disabled. Missing or insufficient retention prevents the pump from starting.
+The first time a receiver starts a pump for a subscription, the transport reads `MessageRetentionDuration` with `GetSubscription`. This includes externally provisioned subscriptions and event subscriptions added at runtime. The receiving identity needs `pubsub.subscriptions.get`, even when installers are disabled. Missing or insufficient retention prevents the pump from starting.
 
 Pub/Sub measures retention from publish time. Before scheduling a delayed retry, the transport checks the message's `PublishTime` against the subscription's retention. The remaining time must exceed the retry delay, rounded up to whole seconds, plus a 30-second safety margin. Otherwise, the transport moves the message to the error queue.
 
-The 24-hour minimum is an operational requirement, not a hard limit on total retry lifetime. The transport validates subscription retention, without relying on any longer topic retention. It reads the setting when a pump starts and does not monitor external changes while that pump runs. Long outages or a reduction in retention can still cause expiration.
+The 24-hour minimum is an operational requirement, not a hard limit on total retry lifetime. The transport validates subscription retention, without relying on any longer topic retention. The receiver caches the value, so later pump restarts, including those from a concurrency change, do not read it again. The transport does not detect external changes until the endpoint restarts. Long outages or a reduction in retention can still cause expiration.
 
 See [Pub/Sub subscription retention](https://cloud.google.com/pubsub/docs/reference/rest/v1/projects.subscriptions#Subscription) and the [delayed retries decision](decisions/2026-10-15-delayed-retries-ack-deadline.md).
 

@@ -64,7 +64,7 @@ sequenceDiagram
         CL-->>WS: slot granted
         WS->>PM: process(message)
         PM->>MP: Process(message)
-        MP-->>PM: outcome (Ack / Nack)
+        MP-->>PM: outcome (Ack, Nack, or delayed retry)
         PM->>API: Acknowledge or ModifyAckDeadline
         PM->>L: remove lease
         PM->>CL: Release()
