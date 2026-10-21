@@ -208,7 +208,11 @@ sealed partial class SubscriptionPump
             }
 
             // Completion must still reach the service when the pump is stopping.
-            await Complete(receivedMessage.AckId, outcome, CancellationToken.None).ConfigureAwait(false);
+            var completed = await Complete(receivedMessage.AckId, outcome, CancellationToken.None).ConfigureAwait(false);
+            if (!completed && outcome.Result == ProcessingResult.Ack)
+            {
+                processor.RecordFailedAcknowledgement(subscriptionName.SubscriptionId, receivedMessage.Message.MessageId);
+            }
         }
         finally
         {
@@ -217,7 +221,7 @@ sealed partial class SubscriptionPump
         }
     }
 
-    async Task Complete(string ackId, ProcessingOutcome outcome, CancellationToken cancellationToken)
+    async Task<bool> Complete(string ackId, ProcessingOutcome outcome, CancellationToken cancellationToken)
     {
         leases.TryRemove(ackId, out _);
 
@@ -226,7 +230,7 @@ sealed partial class SubscriptionPump
             if (outcome.Result == ProcessingResult.Ack)
             {
                 await client.AcknowledgeAsync(subscriptionName, [ackId], cancellationToken).ConfigureAwait(false);
-                return;
+                return true;
             }
 
             // The lease was removed above, so later renewals skip it. Waiting for the running renewal
@@ -239,10 +243,12 @@ sealed partial class SubscriptionPump
 
             await runningRenewal.ConfigureAwait(false);
             await client.ModifyAckDeadlineAsync(subscriptionName, [ackId], outcome.AckDeadlineSeconds, cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogCompletionFailed(logger, ex, outcome.Result, outcome.AckDeadlineSeconds, subscriptionName.SubscriptionId);
+            return false;
         }
     }
 

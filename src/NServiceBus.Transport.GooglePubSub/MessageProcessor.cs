@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using BitFaster.Caching.Lru;
 using Google.Cloud.PubSub.V1;
 using NServiceBus.Extensibility;
 using NServiceBus.Transport;
@@ -17,8 +18,23 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
     // TODO look at alternatives (delivery_attempt + dead-letter topic) as it's imprecise when scaled out across instances.
     readonly RetryStateTracker retryState = new();
 
+    // Messages whose processing completed but whose acknowledgment failed, so a redelivery is
+    // acknowledged without running the pipeline again. Same approach as the SQS, RabbitMQ, and Azure Service Bus transports.
+    readonly FastConcurrentLru<(string SubscriptionId, string MessageId), bool> messagesToBeAcknowledged = new(1_000);
+
+    /// <summary>
+    /// Records that acknowledging a message failed after it was processed or handled by recoverability.
+    /// </summary>
+    public void RecordFailedAcknowledgement(string subscriptionId, string messageId) =>
+        messagesToBeAcknowledged.AddOrUpdate((subscriptionId, messageId), true);
+
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, CancellationToken cancellationToken = default)
     {
+        if (messagesToBeAcknowledged.TryGet((subscriptionId, message.MessageId), out _))
+        {
+            return ProcessingOutcome.Ack;
+        }
+
         var receivedHeaders = new Dictionary<string, string>(message.Attributes);
         retryState.ApplyRetryHeaders(subscriptionId, message.MessageId, receivedHeaders);
 

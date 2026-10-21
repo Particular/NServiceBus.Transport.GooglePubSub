@@ -196,6 +196,30 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public async Task FailedAcknowledgement_AcknowledgesRedeliveryWithoutProcessing()
+    {
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+        var processor = CreateProcessor();
+
+        processor.RecordFailedAcknowledgement(Subscription, "native-id");
+        var redelivered = await processor.Process(Subscription, Message()).ConfigureAwait(false);
+        var otherSubscription = await processor.Process("other-subscription", Message()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(redelivered, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(otherSubscription, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(1), "Only the message on the other subscription should be processed");
+            Assert.That(errorContexts, Is.Empty);
+        });
+    }
+
+    [Test]
     public void RetryState_EvictsLeastRecentlyUsedEntriesAtCapacity()
     {
         var tracker = new RetryStateTracker(capacity: 10);
