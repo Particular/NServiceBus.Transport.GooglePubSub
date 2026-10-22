@@ -2,6 +2,8 @@
 
 The transport maps NServiceBus queues and events onto Pub/Sub topics and subscriptions. Only subscriptions store messages. A topic forwards each published message to the subscriptions that exist at that moment. When a topic has no subscriptions, Pub/Sub accepts the publish and discards the message, without returning an error.
 
+A new subscription receives only [messages published after it is created](https://cloud.google.com/pubsub/docs/subscription-overview). Pub/Sub keeps messages on the topic only when [topic message retention](https://cloud.google.com/pubsub/docs/create-topic#enable_message_retention) is enabled, which is off by default. The transport does not enable it.
+
 ## Queues
 
 A queue is a topic and a subscription with the same ID. The dispatcher publishes to the topic, and the receiver pulls from the subscription. A queue address has the form `{qualifier}.{base address}-{discriminator}`, and each part except the base address is optional.
@@ -30,16 +32,28 @@ Subscribing to an event creates the event topic and the endpoint's subscription 
 
 The installer does not create queues for endpoints that this endpoint sends commands to. Each endpoint creates its own input queue, so start a receiving endpoint with installers before other endpoints send to it.
 
-The installer creates subscriptions with:
+The installer skips topics and subscriptions that already exist and does not change their settings.
 
-- a 30-second ack deadline, which the receiver extends while a handler runs
-- no expiration policy, so Pub/Sub does not delete an inactive subscription
-- seven-day message retention
+## Subscription settings
 
-The installer skips topics and subscriptions that already exist and does not change their settings. See [Subscription retention](configuration.md#subscription-retention) for the retention that receiving subscriptions require.
+The installer sets some subscription properties and leaves the rest at the Pub/Sub defaults. A subscription created with other tools, such as the console, `gcloud`, or Terraform, gets the Pub/Sub defaults unless it sets them explicitly.
+
+| Property | Pub/Sub default | Installer |
+|---|---|---|
+| [Message retention duration](https://cloud.google.com/pubsub/docs/subscription-properties#message-retention-duration) | 7 days (10 minutes to 31 days) | 7 days |
+| [Expiration period](https://cloud.google.com/pubsub/docs/subscription-properties#expiration_period) | 31 days without subscriber activity | Never expires |
+| [Acknowledgment deadline](https://cloud.google.com/pubsub/docs/subscription-properties#ack_deadline) | 10 seconds (10 to 600 seconds) | 30 seconds |
+| [Retry policy](https://cloud.google.com/pubsub/docs/subscription-properties#retry_policies) | Retry immediately | Default |
+| [Dead-letter topic](https://cloud.google.com/pubsub/docs/subscription-properties#dead_letter_topic) | None | Default |
+| [Retain acknowledged messages](https://cloud.google.com/pubsub/docs/subscription-properties#retain-acknowledged-messages) | Off | Default |
+
+- Message retention counts from the publish time. When it passes, Pub/Sub can discard a message whether or not it was acknowledged. The transport requires more than 24 hours on receiving subscriptions; see [Subscription retention](configuration.md#subscription-retention). Pub/Sub charges extra for unacknowledged messages retained longer than 24 hours.
+- Pub/Sub deletes an expired subscription together with the messages it holds. Messages published between the deletion and the creation of a new subscription are also lost.
+- The receiver sets its own ack deadline on each StreamingPull stream and extends it while a handler runs, up to `MaxAutoLeaseRenewalDuration`. The subscription's ack deadline therefore does not limit handler time. See [lease management](https://cloud.google.com/pubsub/docs/lease-management) and [Receive via StreamingPull](decisions/2026-10-20-streaming-pull.md).
+- A [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) forwards a message after a number of delivery attempts, 5 by default. Each immediate and delayed retry counts as a delivery attempt, so Pub/Sub can forward a message before recoverability moves it to the error queue.
 
 ## Provisioning without installers
 
-When installers are disabled, deployment must create every topic and subscription listed above, using the same IDs. Create both resources for each queue. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
+When installers are disabled, deployment must create every topic and subscription listed above, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue. Set each subscription to never expire, keep message retention above 24 hours, and do not add a dead-letter topic. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
 
 A subscription receives messages published as soon as the call that creates it returns. In 30 runs against a Google Cloud project, a new subscription received every message published 0 to 10 seconds after creation, on both new and existing topics.
