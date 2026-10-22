@@ -68,3 +68,5 @@ The transport tests do not delete the topics and subscriptions they create. Remo
 - `-Prefix` removes only resources whose names contain the prefix.
 - `-All` removes every topic and subscription in the project, after a confirmation prompt. Use it only in a project dedicated to testing.
 - `-WhatIf` shows the counts that would be removed without removing anything.
+
+The script uses the Google Cloud CLI account from step 1, not Application Default Credentials. When the CLI has no signed-in account, the script reports "Nothing to delete." without removing anything.
