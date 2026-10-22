@@ -75,26 +75,12 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        // This endpoint's own input queue(s): topic + subscription (topic id == subscription id for queues).
-        foreach (var address in receiveAddresses)
+        // A queue is a topic plus a subscription with the same ID. Pub/Sub discards messages
+        // published to a topic without subscriptions, so a queue never gets only its topic.
+        foreach (var address in receiveAddresses.Concat(errorQueueAddresses).Concat(sendingAddresses).Distinct(StringComparer.Ordinal))
         {
             await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
             await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
-        }
-
-        // The error queue(s): topic + subscription, so failed messages aren't silently dropped.
-        foreach (var address in errorQueueAddresses)
-        {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
-        }
-
-        // Destinations this endpoint sends to but doesn't own: only the topic.
-        // The owning endpoint is responsible for creating its own subscription.
-        // This is to avoid a send erroring, but the message will still get lost if there is no subscription on the other end.
-        foreach (var address in sendingAddresses.Except(receiveAddresses, StringComparer.Ordinal))
-        {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
         }
     }
 
