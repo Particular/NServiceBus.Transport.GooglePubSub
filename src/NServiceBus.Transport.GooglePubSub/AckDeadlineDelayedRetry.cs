@@ -51,8 +51,23 @@ sealed class AckDeadlineDelayedRetry(TimeSpan delay) : DelayedRetry(delay)
         if (numberOfRetries > 0 && timeIncrease > MaxDelay / numberOfRetries)
         {
             throw new InvalidOperationException(
-                $"The Google Pub/Sub transport supports delayed retries of up to {MaxDelay.TotalSeconds} seconds, but the delayed retries configuration of {numberOfRetries} retries with a time increase of {timeIncrease} requests a last delay of {TimeSpan.FromTicks(timeIncrease.Ticks * numberOfRetries)}. " +
+                $"The Google Pub/Sub transport supports delayed retries of up to {MaxDelay.TotalSeconds} seconds, but the delayed retries configuration of {numberOfRetries} retries with a time increase of {timeIncrease} requests a last delay {DescribeLastDelay(timeIncrease, numberOfRetries)}. " +
                 "Reduce the number of delayed retries or the time increase with 'endpointConfiguration.Recoverability().Delayed(...)'.");
+        }
+    }
+
+    // timeIncrease.Ticks * numberOfRetries can exceed long.MaxValue for a large enough misconfiguration;
+    // unchecked, that silently wraps to a nonsensical (possibly negative) TimeSpan in the message above,
+    // which is actively misleading at the exact moment it is meant to clarify the misconfiguration.
+    static string DescribeLastDelay(TimeSpan timeIncrease, int numberOfRetries)
+    {
+        try
+        {
+            return $"of {TimeSpan.FromTicks(checked(timeIncrease.Ticks * numberOfRetries))}";
+        }
+        catch (OverflowException)
+        {
+            return "longer than a TimeSpan can represent";
         }
     }
 

@@ -74,6 +74,16 @@ public class AckDeadlineDelayedRetryTests
         Assert.That(exception!.Message, Does.Contain("600 seconds").And.Contain("Recoverability().Delayed"));
     }
 
+    [Test]
+    public void ValidateConfiguration_DescribesOverflowingLastDelayWithoutGarbling()
+    {
+        // timeIncrease.Ticks * numberOfRetries overflows long here, which must not surface as a
+        // wrapped/negative TimeSpan in the exception message.
+        var exception = Assert.Throws<InvalidOperationException>(() => AckDeadlineDelayedRetry.ValidateConfiguration(int.MaxValue, TimeSpan.FromSeconds(1000)));
+
+        Assert.That(exception!.Message, Does.Contain("longer than a TimeSpan can represent"));
+    }
+
     [TestCaseSource(nameof(OtherActions))]
     public async Task Behavior_LeavesOtherActionsUnchanged(RecoverabilityAction action)
     {
