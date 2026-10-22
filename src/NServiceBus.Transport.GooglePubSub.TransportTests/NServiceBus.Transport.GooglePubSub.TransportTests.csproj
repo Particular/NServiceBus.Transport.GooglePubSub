@@ -25,6 +25,9 @@
     <!-- Replaced by a local copy that uses a non-empty marker header, because Pub/Sub drops empty attributes. See docs/message-headers.md.
          Remove this item and the local copy once NServiceBus.TransportTests.Sources 10.3.0 is released and referenced. -->
     <Compile Remove="$(PkgNServiceBus_TransportTests_Sources)\**\When_failure_happens_after_isolated_send.cs" />
+    <!-- Replaced by a local copy that adds CreateSender and related helpers for tests that send before a receiver is installed.
+         Revisit before releasing 1.0: propose the additions to NServiceBus core, then remove this item and the local copy. -->
+    <Compile Remove="$(PkgNServiceBus_TransportTests_Sources)\**\NServiceBusTransportTest.cs" />
   </ItemGroup>
 
   <ItemGroup>
