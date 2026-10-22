@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NServiceBus.Transport.GooglePubSub\NServiceBus.Transport.GooglePubSub.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="GitHubActionsTestLogger" Version="3.0.5" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="NUnit" Version="4.6.1" />
+    <PackageReference Include="NUnit.Analyzers" Version="4.15.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Every test in here that requires delayed delivery (saga timeouts, deferred sends, delayed
+         retries) is skipped automatically via Requires.DelayedDelivery(), driven by
+         TestSuiteConstraints.SupportsDelayedDelivery below - this transport does not support it yet.
+         No file-level exclusions are needed. -->
+    <PackageReference Include="NServiceBus.AcceptanceTests.Sources" Version="10.2.9" GeneratePathProperty="true" />
+  </ItemGroup>
+
+</Project>
