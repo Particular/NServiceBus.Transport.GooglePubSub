@@ -64,7 +64,7 @@ sequenceDiagram
         CL-->>WS: slot granted
         WS->>PM: process(message)
         PM->>MP: Process(message)
-        MP-->>PM: outcome (Ack / Nack)
+        MP-->>PM: outcome (Ack, Nack, or delayed retry)
         PM->>API: Acknowledge or ModifyAckDeadline
         PM->>L: remove lease
         PM->>CL: Release()
@@ -108,8 +108,9 @@ Implemented in [pull request #24](https://github.com/Particular/NServiceBus.Tran
 ## Consequences
 
 - `ChangeConcurrency` changes the limit, lease renewal has a configurable cap, and the pump logs a warning when a message reaches the cap. A configured `SubscriberClient` would provide the first two, but not the warning.
-- The pump can complete a message with a non-zero ack deadline, which `SubscriberClient` cannot do. `ProcessingOutcome` carries the deadline, and every nack currently uses zero.
+- The pump can complete a message with a non-zero ack deadline, which `SubscriberClient` cannot do. `ProcessingOutcome` carries the deadline. A nack uses zero, and a [delayed retry](2026-10-15-delayed-retries-ack-deadline.md) uses the requested delay.
 - The pump does not detect an acknowledgment that arrives after the lease expired. On subscriptions without exactly-once delivery, Pub/Sub accepts a stale ack ID without an error (see [exactly-once delivery](2026-10-14-exactly-once-delivery.md)). The pump therefore does not meet the contract's request to log completions that fail for that reason. `SubscriberClient` has the same limitation.
+- When an `Acknowledge` RPC fails, the pump logs a warning and records the subscription and message ID in an LRU cache of 1,000 entries, as the SQS, RabbitMQ, and Azure Service Bus transports do. When Pub/Sub redelivers that message, the processor acknowledges it without running the pipeline again. This covers RPC failures only, not the stale ack IDs described above.
 - The transport owns flow control, lease renewal, and stream reconnect and backoff instead of delegating them to `SubscriberClient`. `SubscriptionPump` is materially more code to maintain and test than a `SubscriberClient.StartAsync` call. `SubscriptionPumpTests.cs` and `MessageProcessorTests.cs` cover it.
 - The round-trip latency of individual RPCs does not bound throughput. The service streams messages continuously up to the flow-control limit, so the pump can keep `MaxConcurrency` handlers busy. Manual testing against Pub/Sub confirmed that messages are received, processed, and acknowledged end to end. No throughput benchmark quantifies the difference from unary `Pull` yet; adding one is follow-up work.
 - The pump must distinguish Google's periodic stream close from a failure, which unary `Pull` does not require. [`SubscriptionPumpTests.StreamEnding_ReconnectsImmediately`](../../src/NServiceBus.Transport.GooglePubSub.Tests/SubscriptionPumpTests.cs) covers this.

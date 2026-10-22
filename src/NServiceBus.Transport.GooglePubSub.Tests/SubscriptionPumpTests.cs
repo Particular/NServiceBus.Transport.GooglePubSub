@@ -81,6 +81,49 @@ public class SubscriptionPumpTests
     }
 
     [Test]
+    public async Task FailedAcknowledgement_AcknowledgesRedeliveryWithoutProcessing()
+    {
+        var client = new FakeSubscriberServiceApiClient { FailAcknowledgements = 1 };
+        var stream = client.EnqueueStream();
+        var handlerInvocations = 0;
+        var processor = new MessageProcessor(
+            "input",
+            (_, _) =>
+            {
+                Interlocked.Increment(ref handlerInvocations);
+                return Task.CompletedTask;
+            },
+            (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
+            (_, _, _) => { });
+        var pump = CreatePump(client, maxConcurrency: 1, processor);
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await stream.Responses.Writer.WriteAsync(Delivery("ack-1")).ConfigureAwait(false);
+        await WaitUntil(() => client.FailedAcknowledgements.Contains("ack-1"), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await stream.Responses.Writer.WriteAsync(Delivery("ack-2")).ConfigureAwait(false);
+        await WaitUntil(() => client.Acknowledged.Any(ackIds => ackIds.Contains("ack-2")), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(handlerInvocations, Is.EqualTo(1));
+
+        static StreamingPullResponse Delivery(string ackId) => new()
+        {
+            ReceivedMessages =
+            {
+                new ReceivedMessage
+                {
+                    AckId = ackId,
+                    Message = new PubsubMessage { MessageId = "message-1", Data = ByteString.CopyFromUtf8("payload") }
+                }
+            }
+        };
+    }
+
+    [Test]
     public async Task StreamEnding_ReconnectsImmediately()
     {
         var client = new FakeSubscriberServiceApiClient();
@@ -349,6 +392,10 @@ public class SubscriptionPumpTests
         readonly ConcurrentQueue<FakeStream> streamsToReturn = new();
 
         public ConcurrentBag<IReadOnlyList<string>> Acknowledged { get; } = [];
+        public ConcurrentBag<string> FailedAcknowledgements { get; } = [];
+
+        // The number of AcknowledgeAsync calls that fail before calls start to succeed.
+        public int FailAcknowledgements { get; set; }
         public ConcurrentBag<(IReadOnlyList<string> AckIds, int Seconds)> ModifiedDeadlines { get; } = [];
 
         // Runs before a ModifyAckDeadline call completes, so a test can observe or hold it.
@@ -376,7 +423,19 @@ public class SubscriptionPumpTests
 #pragma warning disable PS0003
         public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken)
         {
-            Acknowledged.Add([.. ackIds]);
+            IReadOnlyList<string> ackIdList = [.. ackIds];
+            if (FailAcknowledgements > 0)
+            {
+                FailAcknowledgements--;
+                foreach (var ackId in ackIdList)
+                {
+                    FailedAcknowledgements.Add(ackId);
+                }
+
+                return Task.FromException(new RpcException(new Status(StatusCode.Unavailable, "Simulated acknowledgment failure")));
+            }
+
+            Acknowledged.Add(ackIdList);
             return Task.CompletedTask;
         }
 

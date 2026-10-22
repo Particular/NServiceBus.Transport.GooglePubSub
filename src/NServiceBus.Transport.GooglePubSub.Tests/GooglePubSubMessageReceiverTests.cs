@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
 using Google.Api.Gax.Grpc;
 using Google.Cloud.PubSub.V1;
+using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Extensibility;
@@ -97,7 +98,8 @@ public class GooglePubSubMessageReceiverTests
             var topology = new PubSubEventTopology();
             topology.SubscribeTo<SomeEvent>("topic-a");
 
-            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, NullLogger.Instance);
+            var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, NullLogger.Instance, "error", dispatcher);
             await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
@@ -275,6 +277,9 @@ public class GooglePubSubMessageReceiverTests
         // Overrides SubscriberServiceApiClient's fixed virtual signature, whose CancellationToken
         // parameter is not optional either.
 #pragma warning disable PS0003
+        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken) =>
+            Task.FromResult(new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
+
         public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public override Task ModifyAckDeadlineAsync(SubscriptionName subscription, IEnumerable<string> ackIds, int ackDeadlineSeconds, CancellationToken cancellationToken) => Task.CompletedTask;
