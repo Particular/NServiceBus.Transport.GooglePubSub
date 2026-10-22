@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Cloud.PubSub.V1;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -77,11 +78,14 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
         // A queue is a topic plus a subscription with the same ID. Pub/Sub discards messages
         // published to a topic without subscriptions, so a queue never gets only its topic.
-        foreach (var address in receiveAddresses.Concat(errorQueueAddresses).Concat(sendingAddresses).Distinct(StringComparer.Ordinal))
-        {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
-        }
+        var addresses = receiveAddresses.Concat(errorQueueAddresses).Concat(sendingAddresses).Distinct(StringComparer.Ordinal);
+        await Task.WhenAll(addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken))).ConfigureAwait(false);
+    }
+
+    async Task CreateQueue(PublisherServiceApiClient publisherAdmin, SubscriberServiceApiClient subscriberAdmin, string address, CancellationToken cancellationToken)
+    {
+        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+        await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
     }
 
     public override async Task Shutdown(CancellationToken cancellationToken = default)
