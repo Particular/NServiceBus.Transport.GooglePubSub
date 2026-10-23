@@ -13,12 +13,11 @@ using NServiceBus.Routing;
 using NServiceBus.Transport;
 
 /// <summary>
-/// Validates subscription retention and protects delayed retries from publish-time expiration. For
+/// Reads subscription retention and protects delayed retries from publish-time expiration. For
 /// satellites, also moves delayed retries that the transport cannot schedule to the error queue.
 /// </summary>
 sealed class SubscriptionRetentionPolicy(string errorQueue, IMessageDispatcher dispatcher, ILogger logger, TimeProvider timeProvider)
 {
-    internal static readonly TimeSpan MinimumRetention = TimeSpan.FromHours(24);
     readonly ConcurrentDictionary<string, TimeSpan> subscriptions = new(StringComparer.Ordinal);
 
     public bool IsConfigured(string subscriptionId) => subscriptions.ContainsKey(subscriptionId);
@@ -27,12 +26,6 @@ sealed class SubscriptionRetentionPolicy(string errorQueue, IMessageDispatcher d
     {
         var retention = subscription.MessageRetentionDuration?.ToTimeSpan()
             ?? throw new InvalidOperationException($"Pub/Sub did not return message retention for subscription '{subscriptionId}'.");
-
-        if (retention <= MinimumRetention)
-        {
-            throw new InvalidOperationException(
-                $"Subscription '{subscriptionId}' has message retention {retention}. The Google Pub/Sub transport requires retention greater than 24 hours for delayed retries. Update the subscription's message retention before starting the endpoint.");
-        }
 
         subscriptions[subscriptionId] = retention;
     }

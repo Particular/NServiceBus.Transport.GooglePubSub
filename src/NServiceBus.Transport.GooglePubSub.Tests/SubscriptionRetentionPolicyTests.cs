@@ -20,20 +20,9 @@ public class SubscriptionRetentionPolicyTests
     static readonly DateTimeOffset Now = new(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
 
     [TestCase(600)]
-    [TestCase(86_399)]
     [TestCase(86_400)]
-    public void Configure_RejectsRetentionAtOrBelowOneDay(int seconds)
-    {
-        var policy = CreatePolicy(new RecordingDispatcher());
-
-        var exception = Assert.Throws<InvalidOperationException>(() => policy.Configure("input", Subscription(TimeSpan.FromSeconds(seconds))));
-
-        Assert.That(exception!.Message, Does.Contain("input").And.Contain("greater than 24 hours"));
-    }
-
-    [TestCase(86_401)]
     [TestCase(604_800)]
-    public void Configure_AcceptsRetentionOverOneDay(int seconds)
+    public void Configure_UsesSubscriptionRetention(int seconds)
     {
         var policy = CreatePolicy(new RecordingDispatcher());
         policy.Configure("input", Subscription(TimeSpan.FromSeconds(seconds)));
