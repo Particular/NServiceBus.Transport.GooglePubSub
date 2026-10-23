@@ -81,28 +81,12 @@ public abstract class NServiceBusTransportTest
         onMessage = onMessage ?? throw new ArgumentNullException(nameof(onMessage));
         onError = onError ?? throw new ArgumentNullException(nameof(onError));
 
-        configurer = TransportTestsConfiguration.Current.CreateTransportConfiguration();
+        InputQueueName = Configurer.GetInputQueueName(testName, transactionMode);
+        ErrorQueueName = Configurer.GetErrorQueueName(testName, transactionMode);
 
-        InputQueueName = configurer.GetInputQueueName(testName, transactionMode);
-        ErrorQueueName = configurer.GetErrorQueueName(testName, transactionMode);
+        var hostSettings = CreateHostSettings(InputQueueName, onCriticalError);
 
-        var hostSettings = new HostSettings(
-            InputQueueName,
-            string.Empty,
-            new StartupDiagnosticEntries(),
-            (message, ex, token) =>
-            {
-                if (onCriticalError == null)
-                {
-                    testCancellationTokenSource.Cancel();
-                    Assert.Fail($"{message}{Environment.NewLine}{ex}");
-                }
-
-                onCriticalError(message, ex, token);
-            },
-            true);
-
-        var transportDefinition = configurer.CreateTransportDefinition();
+        var transportDefinition = Configurer.CreateTransportDefinition();
 
         CustomizeTransportDefinition(transportDefinition);
         IgnoreUnsupportedTransactionModes(transportDefinition, transactionMode);
@@ -114,7 +98,7 @@ public abstract class NServiceBusTransportTest
 
         transportDefinition.TransportTransactionMode = transactionMode;
 
-        transportInfrastructure = await configurer.Configure(transportDefinition, hostSettings, new QueueAddress(InputQueueName), ErrorQueueName, cancellationToken);
+        transportInfrastructure = await Configurer.Configure(transportDefinition, hostSettings, new QueueAddress(InputQueueName), ErrorQueueName, cancellationToken);
 
         receiver = transportInfrastructure.Receivers.Single().Value;
 
@@ -131,21 +115,13 @@ public abstract class NServiceBusTransportTest
     /// Creates a send-only transport with installers enabled and the given sending addresses, the way core
     /// registers the error and audit queues. Messages sent through its dispatcher reach the test's pump.
     /// </summary>
-    protected async Task<IMessageDispatcher> CreateSender(string[] sendingAddresses, CancellationToken cancellationToken = default)
+    protected async Task<IMessageDispatcher> CreateSender(string[] sendingAddresses, TransportTransactionMode transactionMode = TransportTransactionMode.ReceiveOnly, CancellationToken cancellationToken = default)
     {
-        var hostSettings = new HostSettings(
-            $"{testName}Sender",
-            string.Empty,
-            new StartupDiagnosticEntries(),
-            (message, ex, token) =>
-            {
-                testCancellationTokenSource.Cancel();
-                Assert.Fail($"{message}{Environment.NewLine}{ex}");
-            },
-            true);
+        var hostSettings = CreateHostSettings($"{testName}Sender");
 
-        var transportDefinition = TransportTestsConfiguration.Current.CreateTransportConfiguration().CreateTransportDefinition();
+        var transportDefinition = Configurer.CreateTransportDefinition();
         CustomizeTransportDefinition(transportDefinition);
+        transportDefinition.TransportTransactionMode = transactionMode;
 
         var sender = await transportDefinition.Initialize(hostSettings, [], sendingAddresses, cancellationToken);
         senders.Add(sender);
@@ -157,7 +133,28 @@ public abstract class NServiceBusTransportTest
     /// Gets the input queue name that <see cref="Initialize"/> uses, so a test can send to it before the pump exists.
     /// </summary>
     protected string GetInputQueueName(TransportTransactionMode transactionMode) =>
-        TransportTestsConfiguration.Current.CreateTransportConfiguration().GetInputQueueName(testName, transactionMode);
+        Configurer.GetInputQueueName(testName, transactionMode);
+
+    HostSettings CreateHostSettings(string name, Action<string, Exception, CancellationToken> onCriticalError = null) =>
+        new(
+            name,
+            string.Empty,
+            new StartupDiagnosticEntries(),
+            (message, ex, token) =>
+            {
+                if (onCriticalError == null)
+                {
+                    testCancellationTokenSource.Cancel();
+                    Assert.Fail($"{message}{Environment.NewLine}{ex}");
+                }
+                else
+                {
+                    onCriticalError(message, ex, token);
+                }
+            },
+            true);
+
+    IConfigureTransportInfrastructure Configurer => configurer ??= TransportTestsConfiguration.Current.CreateTransportConfiguration();
 
     protected async Task StopPump(CancellationToken cancellationToken = default)
     {
