@@ -20,6 +20,8 @@ The publisher does not create event topics. When an event topic does not exist, 
 
 If installers are enabled, unsubscribing deletes the endpoint's subscription on the event topic, including messages not yet processed.
 
+The receiver pulls from each event subscription separately and starts or stops those pulls as the endpoint subscribes and unsubscribes. NServiceBus core sets the rules for this in its [message receiver contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#subscriptions).
+
 ## What the installer creates
 
 When installers are enabled, the transport creates a topic and a subscription for each of these queues:
@@ -51,7 +53,7 @@ The installer sets some subscription properties and leaves the rest at the Pub/S
 
 - Message retention counts from the publish time. When it passes, Pub/Sub can discard a message whether or not it was acknowledged. The transport requires more than 24 hours on receiving subscriptions; see [Subscription retention](configuration.md#subscription-retention). Pub/Sub charges extra for unacknowledged messages retained longer than 24 hours.
 - Pub/Sub deletes an expired subscription together with the messages it holds. Messages published between the deletion and the creation of a new subscription are also lost.
-- The receiver sets its own ack deadline on each StreamingPull stream and extends it while a handler runs, up to `MaxAutoLeaseRenewalDuration`. The subscription's ack deadline therefore does not limit handler time. See [lease management](https://cloud.google.com/pubsub/docs/lease-management) and [Receive via StreamingPull](decisions/2026-10-20-streaming-pull.md).
+- The receiver sets its own ack deadline on each StreamingPull stream and extends it while a handler runs, up to `MaxAutoLeaseRenewalDuration`. The subscription's ack deadline therefore does not limit handler time. NServiceBus core asks transports to expose this cap as a setting; see [long-running handlers](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#long-running-handlers). See also [lease management](https://cloud.google.com/pubsub/docs/lease-management) and [Receive via StreamingPull](decisions/2026-10-20-streaming-pull.md).
 - A [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) forwards a message after a number of delivery attempts, 5 by default. Each immediate and delayed retry counts as a delivery attempt, so Pub/Sub can forward a message before recoverability moves it to the error queue.
 
 ## Provisioning without installers
