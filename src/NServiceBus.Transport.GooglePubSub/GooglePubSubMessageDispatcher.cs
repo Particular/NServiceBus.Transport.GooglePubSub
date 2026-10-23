@@ -120,7 +120,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         }
     }
 
-    static PubsubMessage BuildPubsubMessage(IOutgoingTransportOperation operation)
+    internal static PubsubMessage BuildPubsubMessage(IOutgoingTransportOperation operation)
     {
         var pubSubMessage = new PubsubMessage
         {

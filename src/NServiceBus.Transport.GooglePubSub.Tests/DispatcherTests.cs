@@ -44,7 +44,7 @@ public class DispatcherTests
         // Headers is typed Dictionary<string, string>, but a pipeline behavior can still store a null
         // at runtime (as When_message_has_no_id_header.cs does) - the null-forgiving operator reflects that.
         var headers = new Dictionary<string, string> { ["present"] = "value", ["cleared"] = null! };
-        var operation = new UnicastTransportOperation(new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty), "destination", new DispatchProperties());
+        var operation = new UnicastTransportOperation(new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty), "destination", []);
 
         var message = GooglePubSubMessageDispatcher.BuildPubsubMessage(operation);
 
