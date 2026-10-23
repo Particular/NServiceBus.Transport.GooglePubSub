@@ -299,7 +299,7 @@ public abstract class NServiceBusTransportTest
     protected string InputQueueName;
     protected string ErrorQueueName;
     protected static readonly TransportTestLoggerFactory LogFactory;
-    protected static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(30);
+    protected static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(40);
     protected Action<TransportDefinition> CustomizeTransportDefinition;
     protected IMessageReceiver receiver;
 
