@@ -18,7 +18,7 @@ Each subscribing endpoint has one subscription on each event topic, with the ID 
 
 The publisher does not create event topics. When an event topic does not exist, the dispatcher logs a warning and skips the publish. Set `ThrowOnMissingTopicWhenPublishing` to throw instead.
 
-Unsubscribing deletes the endpoint's subscription on the event topic, including messages not yet processed.
+If installers are enabled, unsubscribing deletes the endpoint's subscription on the event topic, including messages not yet processed.
 
 ## What the installer creates
 
