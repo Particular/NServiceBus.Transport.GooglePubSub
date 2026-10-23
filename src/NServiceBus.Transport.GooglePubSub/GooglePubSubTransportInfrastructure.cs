@@ -79,7 +79,27 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // A queue is a topic plus a subscription with the same ID. Pub/Sub discards messages
         // published to a topic without subscriptions, so a queue never gets only its topic.
         var addresses = receiveAddresses.Concat(errorQueueAddresses).Concat(sendingAddresses).Distinct(StringComparer.Ordinal);
-        await Task.WhenAll(addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken))).ConfigureAwait(false);
+        await ProvisionQueues(addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken)), cancellationToken).ConfigureAwait(false);
+    }
+
+    // await Task.WhenAll(tasks) only re-throws the first faulted task's exception. When several
+    // addresses fail for different reasons at once, surface all of them instead of hiding all but one.
+    internal static async Task ProvisionQueues(IEnumerable<Task> tasks, CancellationToken cancellationToken = default)
+    {
+        var whenAll = Task.WhenAll(tasks);
+
+        try
+        {
+            await whenAll.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch when (whenAll.Exception is { InnerExceptions.Count: > 1 } allFailures)
+        {
+            throw allFailures;
+        }
     }
 
     async Task CreateQueue(PublisherServiceApiClient publisherAdmin, SubscriberServiceApiClient subscriberAdmin, string address, CancellationToken cancellationToken)
