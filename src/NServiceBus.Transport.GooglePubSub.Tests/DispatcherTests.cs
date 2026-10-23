@@ -54,7 +54,7 @@ public class DispatcherTests
             Assert.That(message.Attributes.ContainsKey("cleared"), Is.False);
         });
     }
-    
+
     [TestCase(0)]
     [TestCase(1200)]
     [TestCase(600_000)]
