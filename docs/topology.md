@@ -28,6 +28,8 @@ When installers are enabled, the transport creates a topic and a subscription fo
 - the error queue
 - each queue core registers for sending, such as the audit queue
 
+Creating a subscription for a sending queue means a message sent before that queue's real owner ever starts is retained rather than discarded; if the owner is renamed, retired, or never deployed, the subscription keeps accumulating unread messages until they age out at the message retention duration.
+
 Subscribing to an event creates the event topic and the endpoint's subscription on it.
 
 The installer does not create queues for endpoints that this endpoint sends commands to. Each endpoint creates its own input queue, so start a receiving endpoint with installers before other endpoints send to it.
