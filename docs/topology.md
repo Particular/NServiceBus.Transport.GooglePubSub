@@ -2,7 +2,7 @@
 
 The transport maps NServiceBus queues and events onto Pub/Sub topics and subscriptions. Only subscriptions store messages. A topic forwards each published message to the subscriptions that exist at that moment. When a topic has no subscriptions, Pub/Sub accepts the publish and discards the message, without returning an error.
 
-A new subscription receives only [messages published after it is created](https://cloud.google.com/pubsub/docs/subscription-overview). Pub/Sub keeps messages on the topic only when [topic message retention](https://cloud.google.com/pubsub/docs/create-topic#enable_message_retention) is enabled, which is off by default. The transport does not enable it.
+A new subscription receives only [messages published after it is created](https://cloud.google.com/pubsub/docs/subscription-overview). Pub/Sub keeps messages on the topic only when [topic message retention](https://cloud.google.com/pubsub/docs/create-topic#enable_message_retention) is enabled, which is off by default. With it enabled, [seeking](https://cloud.google.com/pubsub/docs/replay-overview) a new subscription to an earlier time delivers retained messages published before the subscription existed. The transport does not enable topic retention and does not seek.
 
 ## Queues
 
@@ -49,7 +49,7 @@ The installer sets some subscription properties and leaves the rest at the Pub/S
 | [Dead-letter topic](https://cloud.google.com/pubsub/docs/subscription-properties#dead_letter_topic) | None | Default |
 | [Retain acknowledged messages](https://cloud.google.com/pubsub/docs/subscription-properties#retain-acknowledged-messages) | Off | Default |
 
-- Message retention counts from the publish time. When it passes, Pub/Sub can discard a message whether or not it was acknowledged. The transport checks the remaining retention before each delayed retry; see [Subscription retention](configuration.md#subscription-retention). Pub/Sub charges extra for unacknowledged messages retained longer than 24 hours.
+- Message retention counts from the publish time. When it passes, Pub/Sub can discard a message whether or not it was acknowledged. The transport checks the remaining retention before each delayed retry; see [Subscription retention](configuration.md#subscription-retention). When subscription retention exceeds one day, Pub/Sub charges [storage fees](https://cloud.google.com/pubsub/pricing#storage-costs) for unacknowledged messages older than one day, unless the topic already retains them.
 - Pub/Sub deletes an expired subscription together with the messages it holds. Messages published between the deletion and the creation of a new subscription are also lost.
 - The receiver sets its own ack deadline on each StreamingPull stream and extends it while a handler runs, up to `MaxAutoLeaseRenewalDuration`. The subscription's ack deadline therefore does not limit handler time. See [lease management](https://cloud.google.com/pubsub/docs/lease-management) and [Receive via StreamingPull](decisions/2026-10-20-streaming-pull.md).
 - A [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) forwards a message after a number of delivery attempts, 5 by default. Each immediate and delayed retry counts as a delivery attempt, so Pub/Sub can forward a message before recoverability moves it to the error queue.
