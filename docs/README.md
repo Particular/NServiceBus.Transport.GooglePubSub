@@ -11,7 +11,6 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 - [README.md](../README.md) — how to build, run, and test locally
 - [Contributing](https://docs.particular.net/platform/contributing) — contribution process
-- [NServiceBus contracts for downstream components](https://github.com/Particular/NServiceBus/blob/master/docs/README.md#for-downstream-components) — what core expects from transports, including message receivers, recoverability, and logging
 - [Google Cloud Pub/Sub documentation](https://cloud.google.com/pubsub/docs) — the messaging service this transport targets, including delivery guarantees, subscription types, retry policies, and dead-lettering
 
 ## Architecture and design
