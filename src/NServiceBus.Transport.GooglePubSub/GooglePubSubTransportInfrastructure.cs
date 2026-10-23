@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Cloud.PubSub.V1;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -75,27 +76,36 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        // This endpoint's own input queue(s): topic + subscription (topic id == subscription id for queues).
-        foreach (var address in receiveAddresses)
-        {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
-        }
+        // A queue is a topic plus a subscription with the same ID. Pub/Sub discards messages
+        // published to a topic without subscriptions, so a queue never gets only its topic.
+        var addresses = receiveAddresses.Concat(errorQueueAddresses).Concat(sendingAddresses).Distinct(StringComparer.Ordinal);
+        await ProvisionQueues(addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken)), cancellationToken).ConfigureAwait(false);
+    }
 
-        // The error queue(s): topic + subscription, so failed messages aren't silently dropped.
-        foreach (var address in errorQueueAddresses)
-        {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
-        }
+    // await Task.WhenAll(tasks) only re-throws the first faulted task's exception. When several
+    // addresses fail for different reasons at once, surface all of them instead of hiding all but one.
+    internal static async Task ProvisionQueues(IEnumerable<Task> tasks, CancellationToken cancellationToken = default)
+    {
+        var whenAll = Task.WhenAll(tasks);
 
-        // Destinations this endpoint sends to but doesn't own: only the topic.
-        // The owning endpoint is responsible for creating its own subscription.
-        // This is to avoid a send erroring, but the message will still get lost if there is no subscription on the other end.
-        foreach (var address in sendingAddresses.Except(receiveAddresses, StringComparer.Ordinal))
+        try
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+            await whenAll.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch when (whenAll.Exception is { InnerExceptions.Count: > 1 } allFailures)
+        {
+            throw allFailures;
+        }
+    }
+
+    async Task CreateQueue(PublisherServiceApiClient publisherAdmin, SubscriberServiceApiClient subscriberAdmin, string address, CancellationToken cancellationToken)
+    {
+        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+        await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
     }
 
     public override async Task Shutdown(CancellationToken cancellationToken = default)
