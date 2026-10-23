@@ -1,6 +1,7 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
@@ -34,6 +35,26 @@ public class DispatcherTests
         Assert.That(exception!.Message, Is.EqualTo(ExpectedDelayedDeliveryMessage("message-id")));
     }
 
+    [Test]
+    public void BuildPubsubMessage_SkipsNullHeaderValues()
+    {
+        // Simulates a header a pipeline behavior cleared to null (e.g. NServiceBus.MessageId in
+        // When_message_has_no_id_header.cs) - MapField's indexer throws ArgumentNullException for a
+        // null value, unlike an empty string, which Pub/Sub accepts but silently drops on delivery.
+        // Headers is typed Dictionary<string, string>, but a pipeline behavior can still store a null
+        // at runtime (as When_message_has_no_id_header.cs does) - the null-forgiving operator reflects that.
+        var headers = new Dictionary<string, string> { ["present"] = "value", ["cleared"] = null! };
+        var operation = new UnicastTransportOperation(new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty), "destination", new DispatchProperties());
+
+        var message = GooglePubSubMessageDispatcher.BuildPubsubMessage(operation);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes["present"], Is.EqualTo("value"));
+            Assert.That(message.Attributes.ContainsKey("cleared"), Is.False);
+        });
+    }
+    
     [TestCase(0)]
     [TestCase(1200)]
     [TestCase(600_000)]

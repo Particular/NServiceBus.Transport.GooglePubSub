@@ -129,6 +129,13 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         foreach (var header in operation.Message.Headers)
         {
+            // MapField's indexer throws ArgumentNullException for a null value (unlike an empty
+            // string, which Pub/Sub accepts but silently drops on delivery - see docs/message-headers.md).
+            if (header.Value is null)
+            {
+                continue;
+            }
+
             // Pub/Sub limits each attribute value to 1 KB. The transport does not yet handle larger headers.
             pubSubMessage.Attributes[header.Key] = header.Value;
         }
