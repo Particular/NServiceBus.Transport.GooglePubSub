@@ -31,9 +31,10 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 ## Upstream contracts
 
 - [NServiceBus: message receivers](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md) — what core expects from `GooglePubSubMessageReceiver` for concurrency, stopping, cancellation, and long-running handlers
+- [NServiceBus: recoverability](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md) — what core expects from `GooglePubSubMessageReceiver` when `OnMessage` fails, including how to act on `ErrorHandleResult`
 - [NServiceBus: logging](https://github.com/Particular/NServiceBus/blob/master/docs/logging.md) — when core guarantees an `ILoggerFactory`, and how components should log
 - [NServiceBus: trimming and Native AOT](https://github.com/Particular/NServiceBus/blob/master/docs/trimming-and-aot.md) — when the transport may claim trimming and Native AOT compatibility, and which analyzers to enable otherwise
-- [NServiceBus: for downstream components](https://github.com/Particular/NServiceBus/blob/master/docs/README.md#for-downstream-components) — every contract core documents for transports, persisters, and serializers
+- [NServiceBus: for downstream components](https://github.com/Particular/NServiceBus/blob/master/docs/README.md#for-downstream-components) — every contract NServiceBus documents for transports, persisters, and serializers
 
 ## Decisions and rationale
 
