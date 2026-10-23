@@ -1,7 +1,9 @@
 // Local copy of the NServiceBus.TransportTests.Sources file, extended with CreateSender, GetInputQueueName,
 // and SendMessage(IMessageDispatcher, ...). It also derives the test name from GetType() instead of the
-// call stack, so these helpers work after an await. Revisit before releasing 1.0: propose the changes to
-// NServiceBus core and remove this copy once a referenced release contains them.
+// call stack, so these helpers work after an await, and restarts the test timeout after Initialize installs
+// the queues, because creating Pub/Sub topics and subscriptions takes about 10 seconds. Revisit before
+// releasing 1.0: propose the changes to NServiceBus core and remove this copy once a referenced release
+// contains them.
 namespace NServiceBus.TransportTests;
 
 using System;
@@ -115,6 +117,11 @@ public abstract class NServiceBusTransportTest
         transportDefinition.TransportTransactionMode = transactionMode;
 
         transportInfrastructure = await configurer.Configure(transportDefinition, hostSettings, new QueueAddress(InputQueueName), ErrorQueueName, cancellationToken);
+
+        if (!Debugger.IsAttached)
+        {
+            testCancellationTokenSource.CancelAfter(TestTimeout);
+        }
 
         receiver = transportInfrastructure.Receivers.Single().Value;
 
