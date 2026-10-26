@@ -62,6 +62,6 @@ The installer sets some subscription properties and leaves the rest at the Pub/S
 
 When installers are disabled, deployment must create every topic and subscription listed above, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue. Give each event subscription the ID described in [Events](#events), so the endpoint pulls from it when it starts without calling `Subscribe`. Set each subscription to never expire, choose its message retention as described in [Subscription retention](configuration.md#subscription-retention), and do not add a dead-letter topic. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
 
-Unsubscribing requires the `pubsub.subscriptions.delete` permission on the project, since subscriptions are deleted even when installers are not enabled.
+Unsubscribing deletes the event subscription even when installers are disabled, which needs the `pubsub.subscriptions.delete` permission on the project. Without it, the subscription is left in place; see [Events](#events).
 
 A subscription receives messages published as soon as the call that creates it returns. In 30 runs against a Google Cloud project, a new subscription received every message published 0 to 10 seconds after creation, on both new and existing topics.
