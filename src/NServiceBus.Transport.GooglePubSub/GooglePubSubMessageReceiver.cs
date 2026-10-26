@@ -52,7 +52,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.factory = factory;
         this.logger = logger;
         retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, dispatcher, logger, TimeProvider.System);
-        subscriptionManager = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
+        subscriptionManager = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory, logger) : null;
     }
 
     public string Id { get; }

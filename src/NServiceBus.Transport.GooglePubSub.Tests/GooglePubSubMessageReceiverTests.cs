@@ -94,6 +94,23 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
+    public async Task Unsubscribe_without_delete_permission_stops_the_pump_without_throwing()
+    {
+        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
+        receiver.Client.DenyDeleteForSubscriptionId = EventSubscription;
+
+        await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.Empty);
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+            Assert.That(receiver.Logger.Information, Has.One.Contains(EventSubscription));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task ChangeConcurrency_with_canceled_token_does_not_restart()
     {
         var receiver = await Receiver.Start().ConfigureAwait(false);
@@ -124,6 +141,8 @@ public class GooglePubSubMessageReceiverTests
 
         public FakeSubscriberServiceApiClient Client { get; } = new();
 
+        public CapturingLogger Logger { get; } = new();
+
         public GooglePubSubMessageReceiver Instance { get; private set; } = null!;
 
         public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, CancellationToken cancellationToken = default)
@@ -141,7 +160,7 @@ public class GooglePubSubMessageReceiverTests
             topology.SubscribeTo<SomeEvent>("topic-a");
 
             var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
-            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, NullLogger.Instance, "error", dispatcher);
+            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, receiver.Logger, "error", dispatcher);
             await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
@@ -270,6 +289,8 @@ public class GooglePubSubMessageReceiverTests
 
         public ConcurrentQueue<string> DeletedSubscriptionIds { get; } = new();
 
+        public string? DenyDeleteForSubscriptionId { get; set; }
+
         public override PagedAsyncEnumerable<ListSubscriptionsResponse, Subscription> ListSubscriptionsAsync(ListSubscriptionsRequest request, CallSettings? callSettings = null) =>
             new FakeSubscriptionPages(ExistingSubscriptions);
 
@@ -337,6 +358,11 @@ public class GooglePubSubMessageReceiverTests
 
         public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
         {
+            if (subscription.SubscriptionId == DenyDeleteForSubscriptionId)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "denied"));
+            }
+
             DeletedSubscriptionIds.Enqueue(subscription.SubscriptionId);
             return Task.CompletedTask;
         }
