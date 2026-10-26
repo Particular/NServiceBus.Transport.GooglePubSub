@@ -60,28 +60,51 @@ sealed partial class GooglePubSubSubscriptionManager(GooglePubSubTransportSettin
         // its own subscription, since Pub/Sub has no notion of a subscription spanning topics.
         var topicIds = topology.GetSubscribeTopics(eventType);
 
-        if (!setupInfrastructure)
-        {
-            // Infrastructure is expected to already be provisioned ahead of deployment - so just start pumping,
-            // the same way the receiver's own queue pump never tries to create its subscription either.
-            await Task.WhenAll(topicIds.Select(topicId => receiver.AddSubscriptionPump(BuildSubscriptionId(topicId), cancellationToken))).ConfigureAwait(false);
-            return;
-        }
-
-        var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+        // Subscriptions are not part of installers, so only topic creation depends on them. See docs/topology.md#events.
+        var publisherAdmin = setupInfrastructure ? await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false) : null;
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        await Task.WhenAll(topicIds.Select(topicId => Subscribe(topicId, publisherAdmin, subscriberAdmin, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(topicIds.Select(topicId => Subscribe(eventType, topicId, publisherAdmin, subscriberAdmin, cancellationToken))).ConfigureAwait(false);
     }
 
-    async Task Subscribe(string topicId, PublisherServiceApiClient publisherAdmin, SubscriberServiceApiClient subscriberAdmin, CancellationToken cancellationToken)
+    async Task Subscribe(Type eventType, string topicId, PublisherServiceApiClient? publisherAdmin, SubscriberServiceApiClient subscriberAdmin, CancellationToken cancellationToken)
     {
         var subscriptionId = BuildSubscriptionId(topicId);
 
-        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
-        await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
+        if (publisherAdmin is not null)
+        {
+            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
+        }
 
-        await receiver.AddSubscriptionPump(subscriptionId, cancellationToken).ConfigureAwait(false);
+        var subscription = await GetOrCreateSubscription(eventType, topicId, subscriptionId, subscriberAdmin, cancellationToken).ConfigureAwait(false);
+
+        await receiver.AddSubscriptionPump(subscriptionId, subscription, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Reads before creating, because Pub/Sub checks pubsub.subscriptions.create before it reports AlreadyExists,
+    // and a deployment can pre-create the subscription without granting that permission.
+    async Task<Subscription> GetOrCreateSubscription(Type eventType, string topicId, string subscriptionId, SubscriberServiceApiClient subscriberAdmin, CancellationToken cancellationToken)
+    {
+        var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
+
+        try
+        {
+            return await subscriberAdmin.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        {
+        }
+
+        try
+        {
+            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound && !setupInfrastructure)
+        {
+            throw new InvalidOperationException($"Cannot subscribe to '{eventType.FullName}' because topic '{topicId}' does not exist in project '{settings.ProjectId}'. Installers are disabled, so subscribing does not create topics. Enable installers, or create the topic during deployment.", ex);
+        }
+
+        return await subscriberAdmin.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
     }
 
     async Task Unsubscribe(Type eventType, CancellationToken cancellationToken)

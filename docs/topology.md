@@ -18,6 +18,10 @@ Each subscribing endpoint has one subscription on each event topic, with the ID 
 
 The publisher does not create event topics. When an event topic does not exist, the dispatcher logs a warning and skips the publish. Set `ThrowOnMissingTopicWhenPublishing` to throw instead.
 
+Subscribing to an event creates the endpoint's subscription on the event topic when it does not exist, whether or not installers are enabled. NServiceBus core does not treat subscriptions as part of installers; see its [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#subscriptions). The transport reads the subscription first and creates it only when Pub/Sub reports that it does not exist. A subscription that deployment created therefore works without the permission to create subscriptions, because Pub/Sub checks that permission before it checks whether the subscription exists.
+
+Only the event topic depends on installers. With installers enabled, subscribing also creates the topic. With installers disabled and no topic, `SubscribeAll` throws an `InvalidOperationException` that names the topic and the event type, and the receiver does not pull from the subscription. NServiceBus core decides what a failed subscription means; see [failures in `SubscribeAll`](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#failures-in-subscribeall). Automatic subscription at startup logs the exception at `Error` level, and the endpoint keeps starting. A `Subscribe` call from `IMessageSession` throws to the caller.
+
 Unsubscribing deletes the endpoint's subscription on the event topic, including messages not yet processed, whether or not installers are enabled. NServiceBus core lets the transport decide what `Unsubscribe` deletes when installers are disabled; see its [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#subscriptions). Without the `pubsub.subscriptions.delete` permission, the transport leaves the subscription in place and logs the failure at `Info` level; events keep accumulating on it, and the endpoint resumes receiving from it on the next restart.
 
 The receiver pulls from each event subscription separately. When the endpoint starts, the receiver lists the subscriptions in the project and pulls from every subscription whose ID matches the ID above for its topic. A subscription created by an earlier run or by deployment therefore keeps delivering events after a restart, even when the endpoint does not call `Subscribe`. While the endpoint runs, subscribing and unsubscribing start and stop pulls. NServiceBus core sets the rules for this, including receiving from existing subscriptions without a `Subscribe` call, in its [message receiver contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#subscriptions).
@@ -34,7 +38,7 @@ When installers are enabled, the transport creates a topic and a subscription fo
 
 Creating a subscription for a sending queue means a message sent before that queue's real owner ever starts is retained rather than discarded; if the owner is renamed, retired, or never deployed, the subscription keeps accumulating unread messages until they age out at the message retention duration.
 
-Subscribing to an event creates the event topic and the endpoint's subscription on it.
+Subscribing to an event creates the event topic. It creates the endpoint's subscription on the topic whether or not installers are enabled; see [Events](#events).
 
 The installer does not create queues for endpoints that this endpoint sends commands to. Each endpoint creates its own input queue, so start a receiving endpoint with installers before other endpoints send to it.
 
@@ -60,7 +64,16 @@ The installer sets some subscription properties and leaves the rest at the Pub/S
 
 ## Provisioning without installers
 
-When installers are disabled, deployment must create every topic and subscription listed above, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue. Give each event subscription the ID described in [Events](#events), so the endpoint pulls from it when it starts without calling `Subscribe`. Set each subscription to never expire, choose its message retention as described in [Subscription retention](configuration.md#subscription-retention), and do not add a dead-letter topic. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
+When installers are disabled, deployment must create every topic listed above and the subscription for each queue, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue, and create each event topic. The endpoint creates its event subscriptions when it subscribes. To create an event subscription during deployment instead, for example when the endpoint lacks the permission to create subscriptions or does not subscribe at startup, give it the ID described in [Events](#events). The endpoint then pulls from it when it starts, without calling `Subscribe`. Set each subscription to never expire, choose its message retention as described in [Subscription retention](configuration.md#subscription-retention), and do not add a dead-letter topic. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
+
+Subscribing and receiving need these permissions, whether or not installers are enabled:
+
+- `pubsub.subscriptions.list` on the project, to find the endpoint's event subscriptions when it starts
+- `pubsub.subscriptions.get` on each subscription the endpoint receives from or subscribes to
+- `pubsub.subscriptions.consume` on each subscription the endpoint receives from
+- `pubsub.subscriptions.create` on the project and `pubsub.topics.attachSubscription` on the event topic, to create an event subscription that does not exist
+
+The Pub/Sub Subscriber role (`roles/pubsub.subscriber`) grants `consume` and `attachSubscription`. The Pub/Sub Viewer role (`roles/pubsub.viewer`) grants `get` and `list`. Of the predefined Pub/Sub roles, only Pub/Sub Editor and Pub/Sub Admin grant `pubsub.subscriptions.create`. See [Pub/Sub roles and permissions](https://cloud.google.com/iam/docs/roles-permissions/pubsub) and [Pub/Sub access control](https://cloud.google.com/pubsub/docs/access-control).
 
 Unsubscribing deletes the event subscription even when installers are disabled, which needs the `pubsub.subscriptions.delete` permission on the project. Without it, the subscription is left in place; see [Events](#events).
 

@@ -111,6 +111,95 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
+    public async Task Subscribe_without_installers_creates_missing_subscription([Values] bool whileRunning)
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+        receiver.Client.MissingSubscriptionIds[EventSubscription] = true;
+
+        var failure = await receiver.SubscribeAndStart(whileRunning).ConfigureAwait(false);
+        var handler = await receiver.HoldHandler(EventSubscription, "e1").ConfigureAwait(false);
+        handler.Release();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure, Is.Null);
+            Assert.That(receiver.Client.CreatedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Subscribe_without_installers_to_missing_topic_throws_and_receiver_keeps_running([Values] bool whileRunning)
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+        receiver.Client.MissingSubscriptionIds[EventSubscription] = true;
+        receiver.Client.MissingTopicIds["topic-a"] = true;
+
+        var failure = await receiver.SubscribeAndStart(whileRunning).ConfigureAwait(false);
+        await receiver.Instance.ChangeConcurrency(new PushRuntimeSettings(1)).ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(Input, 2).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure, Is.TypeOf<InvalidOperationException>());
+            Assert.That(failure!.Message, Does.Contain("'topic-a'").And.Contain(typeof(SomeEvent).FullName).And.Contain("installers"));
+            Assert.That(failure.InnerException, Is.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Subscribe_without_create_permission_uses_existing_subscription([Values] bool whileRunning)
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+        receiver.Client.DenyCreate = true;
+
+        var failure = await receiver.SubscribeAndStart(whileRunning).ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(EventSubscription, 1).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure, Is.Null);
+            Assert.That(receiver.Client.CreateAttempts, Is.Zero);
+            Assert.That(receiver.Client.ReadSubscriptionIds.Where(id => id == EventSubscription), Has.Exactly(1).Items);
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Subscribe_without_create_permission_to_missing_subscription_throws([Values] bool whileRunning)
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+        receiver.Client.MissingSubscriptionIds[EventSubscription] = true;
+        receiver.Client.DenyCreate = true;
+
+        var failure = await receiver.SubscribeAndStart(whileRunning).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure, Is.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.PermissionDenied));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Subscribe_with_canceled_token_throws_OperationCanceledException()
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+
+        await Assert.CatchAsync<OperationCanceledException>(() => receiver.Subscribe(new CancellationToken(true))).ConfigureAwait(false);
+
+        await receiver.Instance.StartReceive().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(Input, 1).ConfigureAwait(false);
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task ChangeConcurrency_with_canceled_token_does_not_restart()
     {
         var receiver = await Receiver.Start().ConfigureAwait(false);
@@ -147,21 +236,7 @@ public class GooglePubSubMessageReceiverTests
 
         public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, CancellationToken cancellationToken = default)
         {
-            var receiver = new Receiver();
-            receiver.Client.ExistingSubscriptions = existingSubscriptions ?? [];
-            var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
-
-            // The factory has no seam for the subscriber admin client; seed its cache instead.
-            var factory = new PubSubClientFactory(settings, null);
-            typeof(PubSubClientFactory).GetField("subscriberAdmin", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(factory, Task.FromResult<SubscriberServiceApiClient>(receiver.Client));
-
-            var topology = new PubSubEventTopology();
-            topology.SubscribeTo<SomeEvent>("topic-a");
-
-            var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
-            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, receiver.Logger, "error", dispatcher);
-            await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
+            var receiver = await Initialize(existingSubscriptions, cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
             {
@@ -179,8 +254,64 @@ public class GooglePubSubMessageReceiverTests
             return receiver;
         }
 
+        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, CancellationToken cancellationToken = default)
+        {
+            var receiver = new Receiver();
+            receiver.Client.ExistingSubscriptions = existingSubscriptions ?? [];
+            var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
+
+            // The factory has no seam for the subscriber admin client; seed its cache instead.
+            var factory = new PubSubClientFactory(settings, null);
+            typeof(PubSubClientFactory).GetField("subscriberAdmin", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(factory, Task.FromResult<SubscriberServiceApiClient>(receiver.Client));
+
+            var topology = new PubSubEventTopology();
+            topology.SubscribeTo<SomeEvent>("topic-a");
+
+            var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, receiver.Logger, "error", dispatcher);
+            await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
+
+            return receiver;
+        }
+
         public Task Subscribe(CancellationToken cancellationToken = default) =>
             Instance.Subscriptions!.SubscribeAll([new MessageMetadata(typeof(SomeEvent))], new ContextBag(), cancellationToken);
+
+        // Subscribes before StartReceive, as AutoSubscribe does, or while running, as IMessageSession.Subscribe does,
+        // and returns the subscribe failure so tests can check that the receiver starts regardless.
+        public async Task<Exception?> SubscribeAndStart(bool whileRunning, CancellationToken cancellationToken = default)
+        {
+            Exception? failure = null;
+
+            if (!whileRunning)
+            {
+                failure = await CatchSubscribe(cancellationToken).ConfigureAwait(false);
+            }
+
+            await Instance.StartReceive(cancellationToken).ConfigureAwait(false);
+            await Client.WaitForStreams(Input, 1, cancellationToken).ConfigureAwait(false);
+
+            if (whileRunning)
+            {
+                failure = await CatchSubscribe(cancellationToken).ConfigureAwait(false);
+            }
+
+            return failure;
+        }
+
+        async Task<Exception?> CatchSubscribe(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await Subscribe(cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                return ex;
+            }
+        }
 
         public Task Unsubscribe(CancellationToken cancellationToken = default) =>
             Instance.Subscriptions!.Unsubscribe(new MessageMetadata(typeof(SomeEvent)), new ContextBag(), cancellationToken);
@@ -291,6 +422,21 @@ public class GooglePubSubMessageReceiverTests
 
         public string? DenyDeleteForSubscriptionId { get; set; }
 
+        public ConcurrentDictionary<string, bool> MissingSubscriptionIds { get; } = new(StringComparer.Ordinal);
+
+        public ConcurrentDictionary<string, bool> MissingTopicIds { get; } = new(StringComparer.Ordinal);
+
+        // Pub/Sub checks permissions before existence, so a denied create fails even for an existing subscription.
+        public bool DenyCreate { get; set; }
+
+        public ConcurrentQueue<string> ReadSubscriptionIds { get; } = new();
+
+        public ConcurrentQueue<string> CreatedSubscriptionIds { get; } = new();
+
+        public int CreateAttempts => createAttempts;
+
+        int createAttempts;
+
         public override PagedAsyncEnumerable<ListSubscriptionsResponse, Subscription> ListSubscriptionsAsync(ListSubscriptionsRequest request, CallSettings? callSettings = null) =>
             new FakeSubscriptionPages(ExistingSubscriptions);
 
@@ -353,8 +499,42 @@ public class GooglePubSubMessageReceiverTests
         // Overrides SubscriberServiceApiClient's fixed virtual signature, whose CancellationToken
         // parameter is not optional either.
 #pragma warning disable PS0003
-        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken) =>
-            Task.FromResult(new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
+        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadSubscriptionIds.Enqueue(subscription.SubscriptionId);
+
+            if (MissingSubscriptionIds.ContainsKey(subscription.SubscriptionId))
+            {
+                throw new RpcException(new Status(StatusCode.NotFound, "Resource not found"));
+            }
+
+            return Task.FromResult(new Subscription { SubscriptionName = subscription, MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
+        }
+
+        public override Task<Subscription> CreateSubscriptionAsync(Subscription request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref createAttempts);
+
+            if (DenyCreate)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "denied"));
+            }
+
+            if (MissingTopicIds.ContainsKey(request.TopicAsTopicName.TopicId))
+            {
+                throw new RpcException(new Status(StatusCode.NotFound, "Topic not found"));
+            }
+
+            if (!MissingSubscriptionIds.TryRemove(request.SubscriptionName.SubscriptionId, out _))
+            {
+                throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
+            }
+
+            CreatedSubscriptionIds.Enqueue(request.SubscriptionName.SubscriptionId);
+            return Task.FromResult(request);
+        }
 
         public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
         {

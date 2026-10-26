@@ -97,10 +97,16 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     /// <summary>
     /// Records the subscription and starts pumping it if the receiver is running; otherwise the
-    /// next <see cref="StartReceive"/> or <see cref="ChangeConcurrency"/> starts it. Called by the subscription manager.
+    /// next <see cref="StartReceive"/> or <see cref="ChangeConcurrency"/> starts it. Called by the subscription manager,
+    /// which has already read <paramref name="subscription"/>, so starting the pump does not read it again.
     /// </summary>
-    internal Task AddSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
+    internal Task AddSubscriptionPump(string subscriptionId, Subscription subscription, CancellationToken cancellationToken = default)
     {
+        if (!retentionPolicy.IsConfigured(subscriptionId))
+        {
+            retentionPolicy.Configure(subscriptionId, subscription);
+        }
+
         lock (stateLock)
         {
             subscriptionIds.Add(subscriptionId);

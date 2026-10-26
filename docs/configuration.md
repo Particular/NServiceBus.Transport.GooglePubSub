@@ -59,7 +59,7 @@ See Microsoft's [options pattern guidance](https://learn.microsoft.com/en-us/dot
 
 The transport accepts any message retention that Pub/Sub allows on a receiving subscription. The installer creates subscriptions with seven-day retention. Existing subscriptions are not modified.
 
-The first time a receiver starts a pump for a subscription, the transport reads `MessageRetentionDuration` with `GetSubscription`. This includes externally provisioned subscriptions and event subscriptions added at runtime. The receiving identity needs `pubsub.subscriptions.get`, even when installers are disabled.
+The transport reads `MessageRetentionDuration` with `GetSubscription` once per subscription. Subscribing to an event reads it while checking that the event subscription exists, before and while the endpoint runs. For the input queue and for event subscriptions found when the endpoint starts, the transport reads it the first time a receiver starts a pump for the subscription. The receiving identity needs `pubsub.subscriptions.get`, even when installers are disabled; see [Provisioning without installers](topology.md#provisioning-without-installers) for the roles that grant it.
 
 Subscription retention limits how long a message can keep retrying. Pub/Sub counts retention from the message's publish time. A delayed retry changes the ack deadline instead of publishing a new message, so the publish time stays the same across all retries. Before scheduling a delayed retry, the transport checks the remaining retention. The remaining time must exceed the retry delay, rounded up to whole seconds, plus a 30-second safety margin. Otherwise, the transport moves the message to the error queue.
 
