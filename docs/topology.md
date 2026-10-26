@@ -14,6 +14,8 @@ Sending to a queue whose topic does not exist throws. Sending to a queue whose t
 
 Each concrete event type publishes to its own topic. The default topic ID is `events.{full type name}`. `Topology.PublishTo` and `Topology.SubscribeTo` override it. The publisher and every subscriber must map an event type to the same topic.
 
+`GooglePubSubTransportOptions.ResourceNamePrefix`, when set, is prepended to every default queue and event topic ID the transport generates, including the queue address format above. Asa result, multiple deployments can share one Pub/Sub project without their resource names colliding. It does not change a topic ID passed explicitly to `PublishTo`/`SubscribeTo`.
+
 Each subscribing endpoint has one subscription on each event topic, with the ID `{receive address}-{topic ID}`. When that ID exceeds 255 characters, the transport uses `sub-` followed by 16 hexadecimal characters of a SHA-256 hash of the ID.
 
 The publisher does not create event topics. When an event topic does not exist, the dispatcher logs a warning and skips the publish. Set `ThrowOnMissingTopicWhenPublishing` to throw instead.

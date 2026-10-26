@@ -25,6 +25,20 @@ public sealed class GooglePubSubTransportOptions
     public string? ProjectId { get; set; }
 
     /// <summary>
+    /// Prepended to every queue, topic, and subscription name the transport generates by default,
+    /// including default event topics. Lets multiple logically separate deployments - environments,
+    /// test runs, tenants - share a single Pub/Sub project without their resource names colliding.
+    /// <c>null</c> (the default) adds no prefix.
+    /// </summary>
+    /// <remarks>
+    /// Applies only to names the transport generates itself. A topic ID passed explicitly to
+    /// <see cref="PubSubEventTopology.PublishTo{TEvent}"/>/<see cref="PubSubEventTopology.SubscribeTo{TEvent}"/>
+    /// is used exactly as given. The prefix must itself start with a letter to keep the combined
+    /// name valid; see <c>docs/topology.md</c> for Pub/Sub's naming rules.
+    /// </remarks>
+    public string? ResourceNamePrefix { get; set; }
+
+    /// <summary>
     /// Maximum number of messages accumulated before a Pub/Sub Publish RPC is sent. <c>null</c>
     /// uses the client default (100 messages). Raising the value increases throughput at the cost
     /// of higher per-message latency.

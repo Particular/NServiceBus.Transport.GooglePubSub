@@ -43,6 +43,12 @@ public sealed class PubSubEventTopology
     {
     }
 
+    // Set by GooglePubSubTransport.Initialize from GooglePubSubTransportOptions.ResourceNamePrefix,
+    // once the transport's settings exist - not a constructor parameter, because Topology is a
+    // public property callers configure (PublishTo/SubscribeTo) before the endpoint starts, and its
+    // own constructor must stay parameterless for that existing usage.
+    internal string? ResourceNamePrefix { private get; set; }
+
     /// <summary>
     /// Publishes <typeparamref name="TEvent"/> to the given topic instead of its default topic.
     /// </summary>
@@ -120,10 +126,10 @@ public sealed class PubSubEventTopology
         return topics;
     }
 
-    static string DefaultTopic(Type eventType)
+    string DefaultTopic(Type eventType)
     {
         var eventTypeFullName = eventType.FullName ?? throw new InvalidOperationException($"'{eventType}' has no full type name.");
-        var topicId = $"events.{eventTypeFullName}";
+        var topicId = $"{ResourceNamePrefix}events.{eventTypeFullName}";
         PubSubResourceName.Validate(topicId);
         return topicId;
     }
