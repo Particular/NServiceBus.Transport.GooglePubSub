@@ -83,29 +83,91 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
-    public async Task Unsubscribe_without_installers_deletes_the_subscription()
+    public async Task Unsubscribe_deletes_only_the_event_subscription([Values] bool setupInfrastructure)
     {
-        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
-
-        await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
-
-        Assert.That(receiver.Client.DeletedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
-        await receiver.Instance.StopReceive().ConfigureAwait(false);
-    }
-
-    [Test]
-    public async Task Unsubscribe_without_delete_permission_stops_the_pump_without_throwing()
-    {
-        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
-        receiver.Client.DenyDeleteForSubscriptionId = EventSubscription;
+        var receiver = await Receiver.Start(subscribeBeforeStart: true, setupInfrastructure: setupInfrastructure).ConfigureAwait(false);
 
         await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
 
         Assert.Multiple(() =>
         {
-            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.Empty);
+            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+            Assert.That(receiver.Client.MissingSubscriptionIds.ContainsKey(EventSubscription), Is.True);
+            Assert.That(receiver.Publisher.DeletedTopicIds, Is.Empty);
+            Assert.That(receiver.Client.MissingTopicIds.ContainsKey("topic-a"), Is.False);
             Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
-            Assert.That(receiver.Logger.Information, Has.One.Contains(EventSubscription));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [TestCase(StatusCode.PermissionDenied, false)]
+    [TestCase(StatusCode.PermissionDenied, true)]
+    [TestCase(StatusCode.Unavailable, false)]
+    [TestCase(StatusCode.Unavailable, true)]
+    public async Task Unsubscribe_reports_delete_failure_and_can_be_retried(StatusCode statusCode, bool setupInfrastructure)
+    {
+        var receiver = await Receiver.Start(subscribeBeforeStart: true, setupInfrastructure: setupInfrastructure).ConfigureAwait(false);
+        var failure = new RpcException(new Status(statusCode, "delete failed"));
+        receiver.Client.DeleteFailure = failure;
+
+        var exception = await Assert.ThrowsAsync<RpcException>(() => receiver.Unsubscribe()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception, Is.SameAs(failure));
+            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.Empty);
+            Assert.That(receiver.Client.MissingSubscriptionIds.ContainsKey(EventSubscription), Is.False);
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+        });
+
+        receiver.Client.DeleteFailure = null;
+        await receiver.Unsubscribe().ConfigureAwait(false);
+        Assert.That(receiver.Client.DeletedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Unsubscribe_to_missing_subscription_succeeds()
+    {
+        var receiver = await Receiver.Start().ConfigureAwait(false);
+        receiver.Client.MissingSubscriptionIds[EventSubscription] = true;
+
+        await receiver.Unsubscribe().ConfigureAwait(false);
+
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Unsubscribe_with_canceled_token_propagates_cancellation()
+    {
+        var receiver = await Receiver.Start().ConfigureAwait(false);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync().ConfigureAwait(false);
+
+        var exception = await Assert.CatchAsync<OperationCanceledException>(() => receiver.Unsubscribe(cancellation.Token)).ConfigureAwait(false);
+
+        Assert.That(exception!.CancellationToken, Is.EqualTo(cancellation.Token));
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Subscribe_with_installers_creates_missing_topic_and_subscription([Values] bool whileRunning)
+    {
+        var receiver = await Receiver.Initialize(setupInfrastructure: true).ConfigureAwait(false);
+        receiver.Client.MissingTopicIds["topic-a"] = true;
+        receiver.Client.MissingSubscriptionIds[EventSubscription] = true;
+
+        var failure = await receiver.SubscribeAndStart(whileRunning).ConfigureAwait(false);
+        var handler = await receiver.HoldHandler(EventSubscription, "e1").ConfigureAwait(false);
+        handler.Release();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure, Is.Null);
+            Assert.That(receiver.Publisher.CreatedTopicIds, Is.EqualTo(new[] { "topic-a" }));
+            Assert.That(receiver.Client.CreatedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
         });
         await receiver.Instance.StopReceive().ConfigureAwait(false);
     }
@@ -124,6 +186,7 @@ public class GooglePubSubMessageReceiverTests
         {
             Assert.That(failure, Is.Null);
             Assert.That(receiver.Client.CreatedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+            Assert.That(receiver.Publisher.CreateAttempts, Is.Zero);
             Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
         });
         await receiver.Instance.StopReceive().ConfigureAwait(false);
@@ -145,6 +208,8 @@ public class GooglePubSubMessageReceiverTests
             Assert.That(failure, Is.TypeOf<InvalidOperationException>());
             Assert.That(failure!.Message, Does.Contain("'topic-a'").And.Contain(typeof(SomeEvent).FullName).And.Contain("installers"));
             Assert.That(failure.InnerException, Is.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
+            Assert.That(receiver.Publisher.CreateAttempts, Is.Zero);
+            Assert.That(receiver.Client.MissingTopicIds.ContainsKey("topic-a"), Is.True);
             Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
         });
         await receiver.Instance.StopReceive().ConfigureAwait(false);
@@ -230,13 +295,17 @@ public class GooglePubSubMessageReceiverTests
 
         public FakeSubscriberServiceApiClient Client { get; } = new();
 
+        public FakePublisherServiceApiClient Publisher { get; }
+
         public CapturingLogger Logger { get; } = new();
+
+        Receiver() => Publisher = new FakePublisherServiceApiClient(Client);
 
         public GooglePubSubMessageReceiver Instance { get; private set; } = null!;
 
-        public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, CancellationToken cancellationToken = default)
+        public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, CancellationToken cancellationToken = default)
         {
-            var receiver = await Initialize(existingSubscriptions, cancellationToken).ConfigureAwait(false);
+            var receiver = await Initialize(existingSubscriptions, setupInfrastructure, cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
             {
@@ -254,7 +323,7 @@ public class GooglePubSubMessageReceiverTests
             return receiver;
         }
 
-        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, CancellationToken cancellationToken = default)
+        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, CancellationToken cancellationToken = default)
         {
             var receiver = new Receiver();
             receiver.Client.ExistingSubscriptions = existingSubscriptions ?? [];
@@ -264,12 +333,14 @@ public class GooglePubSubMessageReceiverTests
             var factory = new PubSubClientFactory(settings, null);
             typeof(PubSubClientFactory).GetField("subscriberAdmin", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(factory, Task.FromResult<SubscriberServiceApiClient>(receiver.Client));
+            typeof(PubSubClientFactory).GetField("publisherAdmin", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(factory, Task.FromResult<PublisherServiceApiClient>(receiver.Publisher));
 
             var topology = new PubSubEventTopology();
             topology.SubscribeTo<SomeEvent>("topic-a");
 
             var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
-            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, receiver.Logger, "error", dispatcher);
+            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, setupInfrastructure, factory, receiver.Logger, "error", dispatcher);
             await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
 
             return receiver;
@@ -349,6 +420,39 @@ public class GooglePubSubMessageReceiverTests
         }
     }
 
+    sealed class FakePublisherServiceApiClient(FakeSubscriberServiceApiClient subscriber) : PublisherServiceApiClient
+    {
+        public ConcurrentQueue<string> CreatedTopicIds { get; } = new();
+
+        public ConcurrentQueue<string> DeletedTopicIds { get; } = new();
+
+        public int CreateAttempts => createAttempts;
+
+        int createAttempts;
+
+        public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref createAttempts);
+
+            if (!subscriber.MissingTopicIds.TryRemove(name.TopicId, out _))
+            {
+                throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
+            }
+
+            CreatedTopicIds.Enqueue(name.TopicId);
+            return Task.FromResult(new Topic { TopicName = name });
+        }
+
+        public override Task DeleteTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            DeletedTopicIds.Enqueue(topic.TopicId);
+            subscriber.MissingTopicIds[topic.TopicId] = true;
+            return Task.CompletedTask;
+        }
+    }
+
     sealed class FakeSubscriptionPages(Subscription[] subscriptions) : PagedAsyncEnumerable<ListSubscriptionsResponse, Subscription>
     {
         public override IAsyncEnumerator<Subscription> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
@@ -420,7 +524,7 @@ public class GooglePubSubMessageReceiverTests
 
         public ConcurrentQueue<string> DeletedSubscriptionIds { get; } = new();
 
-        public string? DenyDeleteForSubscriptionId { get; set; }
+        public RpcException? DeleteFailure { get; set; }
 
         public ConcurrentDictionary<string, bool> MissingSubscriptionIds { get; } = new(StringComparer.Ordinal);
 
@@ -538,9 +642,16 @@ public class GooglePubSubMessageReceiverTests
 
         public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
         {
-            if (subscription.SubscriptionId == DenyDeleteForSubscriptionId)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (DeleteFailure is not null)
             {
-                throw new RpcException(new Status(StatusCode.PermissionDenied, "denied"));
+                throw DeleteFailure;
+            }
+
+            if (!MissingSubscriptionIds.TryAdd(subscription.SubscriptionId, true))
+            {
+                throw new RpcException(new Status(StatusCode.NotFound, "Resource not found"));
             }
 
             DeletedSubscriptionIds.Enqueue(subscription.SubscriptionId);

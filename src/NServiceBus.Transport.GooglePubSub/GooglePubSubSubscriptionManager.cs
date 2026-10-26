@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using Google.Api.Gax.ResourceNames;
 using Google.Cloud.PubSub.V1;
 using Grpc.Core;
-using Microsoft.Extensions.Logging;
 using NServiceBus.Extensibility;
 using NServiceBus.Transport;
 using NServiceBus.Unicast.Messages;
@@ -18,7 +17,7 @@ using NServiceBus.Unicast.Messages;
 /// Creates topics/subscriptions for event types this receiver's endpoint subscribes to, and tells
 /// the receiver which subscriptions to pump messages from.
 /// </summary>
-sealed partial class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings settings, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger) : ISubscriptionManager
+sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings settings, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory) : ISubscriptionManager
 {
     public Task SubscribeAll(MessageMetadata[] eventTypes, ContextBag context, CancellationToken cancellationToken = default) =>
         Task.WhenAll(eventTypes.Select(eventType => Subscribe(eventType.MessageType, cancellationToken)));
@@ -113,31 +112,12 @@ sealed partial class GooglePubSubSubscriptionManager(GooglePubSubTransportSettin
 
         await Task.WhenAll(subscriptionIds.Select(subscriptionId => receiver.StopSubscriptionPump(subscriptionId, cancellationToken))).ConfigureAwait(false);
 
-        // Deleted even without installers, because the receiver resumes pulling from any subscription that
-        // still exists when the endpoint next starts.
+        // Delete independently of installers; an existing subscription resumes receiving on the next restart.
+        // See docs/topology.md#events.
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        await Task.WhenAll(subscriptionIds.Select(subscriptionId => DeleteSubscriptionAndLogFailure(subscriberAdmin, subscriptionId, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
     }
-
-    // A missing delete permission is logged per subscription instead of thrown, so one denied delete
-    // doesn't hide another, and Unsubscribe still succeeds locally - the pump is already stopped above.
-    // The subscription survives and the receiver finds and resumes it on the next restart; see
-    // docs/topology.md#events.
-    async Task DeleteSubscriptionAndLogFailure(SubscriberServiceApiClient subscriberAdmin, string subscriptionId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (RpcException ex) when (ex.StatusCode == StatusCode.PermissionDenied)
-        {
-            LogUnsubscribeDeleteFailed(logger, ex, subscriptionId);
-        }
-    }
-
-    [LoggerMessage(LogLevel.Information, "Could not delete subscription '{SubscriptionId}' because the identity is not authorized to manage subscriptions. The subscription was left in place and keeps receiving events; the endpoint resumes pumping it on the next restart.")]
-    static partial void LogUnsubscribeDeleteFailed(ILogger logger, Exception exception, string subscriptionId);
 
     // Keyed by topic, not event type: a base/interface type can map to several topics, and each
     // needs its own globally-unique Pub/Sub subscription id (subscriptions aren't scoped per-topic
