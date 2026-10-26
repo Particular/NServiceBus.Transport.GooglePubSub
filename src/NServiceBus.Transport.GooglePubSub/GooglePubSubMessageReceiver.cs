@@ -17,6 +17,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly PubSubClientFactory factory;
     readonly ILogger logger;
     readonly SubscriptionRetentionPolicy retentionPolicy;
+    readonly GooglePubSubSubscriptionManager? subscriptionManager;
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
     // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
@@ -51,21 +52,33 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.factory = factory;
         this.logger = logger;
         retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, dispatcher, logger, TimeProvider.System);
-        Subscriptions = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
+        subscriptionManager = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory, logger) : null;
     }
 
     public string Id { get; }
 
     public string ReceiveAddress { get; }
 
-    public ISubscriptionManager? Subscriptions { get; }
+    public ISubscriptionManager? Subscriptions => subscriptionManager;
 
-    public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
+    public async Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
     {
         this.limitations = limitations;
         concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
         processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, retentionPolicy);
-        return Task.CompletedTask;
+
+        if (subscriptionManager is null)
+        {
+            return;
+        }
+
+        // Core calls Initialize before any Subscribe or Unsubscribe call, so neither can race with the listing.
+        // See docs/topology.md#events.
+        var existing = await subscriptionManager.FindExistingSubscriptionIds(cancellationToken).ConfigureAwait(false);
+        lock (stateLock)
+        {
+            subscriptionIds.UnionWith(existing);
+        }
     }
 
     public Task StartReceive(CancellationToken cancellationToken = default) => StartPumps(cancellationToken);

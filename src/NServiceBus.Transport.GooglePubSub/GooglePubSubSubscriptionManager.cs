@@ -1,11 +1,15 @@
 namespace Transport.GooglePubSub;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Api.Gax.ResourceNames;
 using Google.Cloud.PubSub.V1;
+using Grpc.Core;
+using Microsoft.Extensions.Logging;
 using NServiceBus.Extensibility;
 using NServiceBus.Transport;
 using NServiceBus.Unicast.Messages;
@@ -14,13 +18,40 @@ using NServiceBus.Unicast.Messages;
 /// Creates topics/subscriptions for event types this receiver's endpoint subscribes to, and tells
 /// the receiver which subscriptions to pump messages from.
 /// </summary>
-sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings settings, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory) : ISubscriptionManager
+sealed partial class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings settings, string receiveAddress, PubSubEventTopology topology, GooglePubSubMessageReceiver receiver, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger) : ISubscriptionManager
 {
     public Task SubscribeAll(MessageMetadata[] eventTypes, ContextBag context, CancellationToken cancellationToken = default) =>
         Task.WhenAll(eventTypes.Select(eventType => Subscribe(eventType.MessageType, cancellationToken)));
 
     public Task Unsubscribe(MessageMetadata eventType, ContextBag context, CancellationToken cancellationToken = default) =>
         Unsubscribe(eventType.MessageType, cancellationToken);
+
+    /// <summary>
+    /// Finds this endpoint's event subscriptions in the project, including ones that an earlier run or
+    /// deployment created, so the receiver pulls from them without a <c>Subscribe</c> call.
+    /// </summary>
+    public async Task<IReadOnlyCollection<string>> FindExistingSubscriptionIds(CancellationToken cancellationToken = default)
+    {
+        var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
+        var subscriptionIds = new List<string>();
+
+        await foreach (var subscription in subscriberAdmin.ListSubscriptionsAsync(ProjectName.FromProject(settings.ProjectId), pageSize: 1000).WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            if (IsOwnSubscription(subscription))
+            {
+                subscriptionIds.Add(subscription.SubscriptionName.SubscriptionId);
+            }
+        }
+
+        return subscriptionIds;
+    }
+
+    // Matching the ID derived from the subscription's own topic, rather than a prefix, keeps an endpoint
+    // named "Sales" from claiming the subscriptions of "Sales-Archive" and covers hashed IDs.
+    bool IsOwnSubscription(Subscription subscription) =>
+        TopicName.TryParse(subscription.Topic, out var topicName)
+        && topicName.ProjectId == settings.ProjectId
+        && SubscriptionIdFor(topicName.TopicId) == subscription.SubscriptionName.SubscriptionId;
 
     async Task Subscribe(Type eventType, CancellationToken cancellationToken)
     {
@@ -59,26 +90,48 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
 
         await Task.WhenAll(subscriptionIds.Select(subscriptionId => receiver.StopSubscriptionPump(subscriptionId, cancellationToken))).ConfigureAwait(false);
 
-        if (!setupInfrastructure)
-        {
-            return;
-        }
-
+        // Deleted even without installers, because the receiver resumes pulling from any subscription that
+        // still exists when the endpoint next starts.
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(subscriptionIds.Select(subscriptionId => DeleteSubscriptionAndLogFailure(subscriberAdmin, subscriptionId, cancellationToken))).ConfigureAwait(false);
     }
+
+    // A missing delete permission is logged per subscription instead of thrown, so one denied delete
+    // doesn't hide another, and Unsubscribe still succeeds locally - the pump is already stopped above.
+    // The subscription survives and the receiver finds and resumes it on the next restart; see
+    // docs/topology.md#events.
+    async Task DeleteSubscriptionAndLogFailure(SubscriberServiceApiClient subscriberAdmin, string subscriptionId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.PermissionDenied)
+        {
+            LogUnsubscribeDeleteFailed(logger, ex, subscriptionId);
+        }
+    }
+
+    [LoggerMessage(LogLevel.Information, "Could not delete subscription '{SubscriptionId}' because the identity is not authorized to manage subscriptions. The subscription was left in place and keeps receiving events; the endpoint resumes pumping it on the next restart.")]
+    static partial void LogUnsubscribeDeleteFailed(ILogger logger, Exception exception, string subscriptionId);
 
     // Keyed by topic, not event type: a base/interface type can map to several topics, and each
     // needs its own globally-unique Pub/Sub subscription id (subscriptions aren't scoped per-topic
     // the way they are in e.g. Azure Service Bus).
     string BuildSubscriptionId(string topicId)
     {
+        var subscriptionId = SubscriptionIdFor(topicId);
+        PubSubResourceName.Validate(subscriptionId);
+        return subscriptionId;
+    }
+
+    string SubscriptionIdFor(string topicId)
+    {
         var subscriptionId = $"{receiveAddress}-{topicId}";
 
         if (subscriptionId.Length <= 255)
         {
-            PubSubResourceName.Validate(subscriptionId);
             return subscriptionId;
         }
 
@@ -91,9 +144,6 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
         // is guaranteed to fit regardless of how long receiveAddress or topicId are; hashing the full
         // candidate id (not just the topic) keeps it unique per (endpoint, topic) pair.
         var hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(subscriptionId));
-        var hashedId = $"sub-{Convert.ToHexString(hash)[..16].ToLowerInvariant()}";
-
-        PubSubResourceName.Validate(hashedId);
-        return hashedId;
+        return $"sub-{Convert.ToHexString(hash)[..16].ToLowerInvariant()}";
     }
 }

@@ -18,9 +18,11 @@ Each subscribing endpoint has one subscription on each event topic, with the ID 
 
 The publisher does not create event topics. When an event topic does not exist, the dispatcher logs a warning and skips the publish. Set `ThrowOnMissingTopicWhenPublishing` to throw instead.
 
-If installers are enabled, unsubscribing deletes the endpoint's subscription on the event topic, including messages not yet processed.
+Unsubscribing deletes the endpoint's subscription on the event topic, including messages not yet processed, whether or not installers are enabled. NServiceBus core lets the transport decide what `Unsubscribe` deletes when installers are disabled; see its [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#subscriptions). Without the `pubsub.subscriptions.delete` permission, the transport leaves the subscription in place and logs the failure at `Info` level; events keep accumulating on it, and the endpoint resumes receiving from it on the next restart.
 
-The receiver pulls from each event subscription separately and starts or stops those pulls as the endpoint subscribes and unsubscribes. NServiceBus core sets the rules for this in its [message receiver contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#subscriptions).
+The receiver pulls from each event subscription separately. When the endpoint starts, the receiver lists the subscriptions in the project and pulls from every subscription whose ID matches the ID above for its topic. A subscription created by an earlier run or by deployment therefore keeps delivering events after a restart, even when the endpoint does not call `Subscribe`. While the endpoint runs, subscribing and unsubscribing start and stop pulls. NServiceBus core sets the rules for this, including receiving from existing subscriptions without a `Subscribe` call, in its [message receiver contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#subscriptions).
+
+Listing requires the `pubsub.subscriptions.list` permission on the project. The receiver reads the list in pages of up to 1,000 subscriptions, so startup takes longer in a project with many subscriptions, including those of other endpoints.
 
 ## What the installer creates
 
@@ -58,6 +60,8 @@ The installer sets some subscription properties and leaves the rest at the Pub/S
 
 ## Provisioning without installers
 
-When installers are disabled, deployment must create every topic and subscription listed above, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue. Set each subscription to never expire, choose its message retention as described in [Subscription retention](configuration.md#subscription-retention), and do not add a dead-letter topic. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
+When installers are disabled, deployment must create every topic and subscription listed above, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue. Give each event subscription the ID described in [Events](#events), so the endpoint pulls from it when it starts without calling `Subscribe`. Set each subscription to never expire, choose its message retention as described in [Subscription retention](configuration.md#subscription-retention), and do not add a dead-letter topic. A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
+
+Unsubscribing deletes the event subscription even when installers are disabled, which needs the `pubsub.subscriptions.delete` permission on the project. Without it, the subscription is left in place; see [Events](#events).
 
 A subscription receives messages published as soon as the call that creates it returns. In 30 runs against a Google Cloud project, a new subscription received every message published 0 to 10 seconds after creation, on both new and existing topics.

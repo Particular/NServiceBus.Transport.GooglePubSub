@@ -6,10 +6,12 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
+using Google.Api.Gax;
 using Google.Api.Gax.Grpc;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf.WellKnownTypes;
@@ -59,6 +61,56 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
+    public async Task Initialize_finds_existing_event_subscriptions_of_this_endpoint()
+    {
+        var longTopic = new string('t', 255);
+        var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{Input}-{longTopic}")));
+        var hashedId = "sub-" + hash[..16].ToLowerInvariant();
+        var receiver = await Receiver.Start(existingSubscriptions:
+        [
+            Subscription(EventSubscription, "projects/project/topics/topic-a"),
+            Subscription(hashedId, $"projects/project/topics/{longTopic}"),
+            Subscription("input-archive-topic-a", "projects/project/topics/topic-a"),
+            Subscription("input-topic-b", "projects/other/topics/topic-b"),
+            Subscription("input-topic-c", "_deleted-topic_"),
+            Subscription(Input, $"projects/project/topics/{Input}")
+        ]).ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(EventSubscription, 1).ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(hashedId, 1).ConfigureAwait(false);
+
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EquivalentTo(new[] { Input, EventSubscription, hashedId }));
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Unsubscribe_without_installers_deletes_the_subscription()
+    {
+        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
+
+        await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
+
+        Assert.That(receiver.Client.DeletedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Unsubscribe_without_delete_permission_stops_the_pump_without_throwing()
+    {
+        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
+        receiver.Client.DenyDeleteForSubscriptionId = EventSubscription;
+
+        await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.Empty);
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+            Assert.That(receiver.Logger.Information, Has.One.Contains(EventSubscription));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task ChangeConcurrency_with_canceled_token_does_not_restart()
     {
         var receiver = await Receiver.Start().ConfigureAwait(false);
@@ -66,6 +118,12 @@ public class GooglePubSubMessageReceiverTests
         await Assert.CatchAsync<OperationCanceledException>(() => receiver.Instance.ChangeConcurrency(new PushRuntimeSettings(1), new CancellationToken(true))).ConfigureAwait(false);
         Assert.That(receiver.PumpedSubscriptionIds(), Is.Empty);
     }
+
+    static Subscription Subscription(string subscriptionId, string topic) => new()
+    {
+        SubscriptionName = SubscriptionName.FromProjectSubscription("project", subscriptionId),
+        Topic = topic
+    };
 
     sealed class SomeEvent : IEvent;
 
@@ -83,11 +141,14 @@ public class GooglePubSubMessageReceiverTests
 
         public FakeSubscriberServiceApiClient Client { get; } = new();
 
+        public CapturingLogger Logger { get; } = new();
+
         public GooglePubSubMessageReceiver Instance { get; private set; } = null!;
 
-        public static async Task<Receiver> Start(bool subscribeBeforeStart = false, CancellationToken cancellationToken = default)
+        public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, CancellationToken cancellationToken = default)
         {
             var receiver = new Receiver();
+            receiver.Client.ExistingSubscriptions = existingSubscriptions ?? [];
             var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
 
             // The factory has no seam for the subscriber admin client; seed its cache instead.
@@ -99,7 +160,7 @@ public class GooglePubSubMessageReceiverTests
             topology.SubscribeTo<SomeEvent>("topic-a");
 
             var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
-            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, NullLogger.Instance, "error", dispatcher);
+            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, false, factory, receiver.Logger, "error", dispatcher);
             await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
@@ -155,6 +216,12 @@ public class GooglePubSubMessageReceiverTests
                 await handler.ReleaseSignal.Task.ConfigureAwait(false);
             }
         }
+    }
+
+    sealed class FakeSubscriptionPages(Subscription[] subscriptions) : PagedAsyncEnumerable<ListSubscriptionsResponse, Subscription>
+    {
+        public override IAsyncEnumerator<Subscription> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            subscriptions.ToAsyncEnumerable().GetAsyncEnumerator(cancellationToken);
     }
 
     sealed class FakeStream
@@ -218,6 +285,15 @@ public class GooglePubSubMessageReceiverTests
         readonly Dictionary<string, List<FakeStream>> streams = new(StringComparer.Ordinal);
         readonly List<TaskCompletionSource> streamWaiters = [];
 
+        public Subscription[] ExistingSubscriptions { get; set; } = [];
+
+        public ConcurrentQueue<string> DeletedSubscriptionIds { get; } = new();
+
+        public string? DenyDeleteForSubscriptionId { get; set; }
+
+        public override PagedAsyncEnumerable<ListSubscriptionsResponse, Subscription> ListSubscriptionsAsync(ListSubscriptionsRequest request, CallSettings? callSettings = null) =>
+            new FakeSubscriptionPages(ExistingSubscriptions);
+
         public override StreamingPullStream StreamingPull(CallSettings? callSettings = null, BidirectionalStreamingSettings? streamingSettings = null) =>
             new FakeStreamingPullStream(this, new FakeStream());
 
@@ -279,6 +355,17 @@ public class GooglePubSubMessageReceiverTests
 #pragma warning disable PS0003
         public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken) =>
             Task.FromResult(new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
+
+        public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
+        {
+            if (subscription.SubscriptionId == DenyDeleteForSubscriptionId)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "denied"));
+            }
+
+            DeletedSubscriptionIds.Enqueue(subscription.SubscriptionId);
+            return Task.CompletedTask;
+        }
 
         public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken) => Task.CompletedTask;
 
