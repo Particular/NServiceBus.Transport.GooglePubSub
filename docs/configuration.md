@@ -40,7 +40,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 
 ## Configuration lifecycle
 
-The options object stays mutable. The transport copies all nine values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
+The options object stays mutable. The transport copies all values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
 
 Omitting the constructor argument, or passing `null`, uses the options defaults. Each transport captures its own settings, even when transports share an options object.
 
