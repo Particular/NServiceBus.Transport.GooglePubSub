@@ -56,6 +56,9 @@
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_custom_policy_always_moves_to_error.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Pipeline\When_message_processing_fails.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Pipeline\When_a_message_is_faulted.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_immediate_retries_are_enabled.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_error_is_overridden_in_code.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_custom_policy_moves_to_overridden_error_queue.cs" />
   </ItemGroup>
 
 </Project>

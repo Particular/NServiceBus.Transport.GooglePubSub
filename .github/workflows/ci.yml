@@ -29,6 +29,8 @@ jobs:
           - os: ubuntu-latest
             name: Linux
       fail-fast: false
+      # Temp - seeing if running one at a time helps with Pub/Sub test timeouts.
+      max-parallel: 1
     steps:
       - name: Check for secrets
         env:
