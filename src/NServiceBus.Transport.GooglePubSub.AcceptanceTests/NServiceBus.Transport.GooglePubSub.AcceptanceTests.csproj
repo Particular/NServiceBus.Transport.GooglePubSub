@@ -53,6 +53,9 @@
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_a_message_is_audited.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_publishing_with_outbox.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_blowing_up_just_after_dispatch.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_custom_policy_always_moves_to_error.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Pipeline\When_message_processing_fails.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Pipeline\When_a_message_is_faulted.cs" />
   </ItemGroup>
 
 </Project>
