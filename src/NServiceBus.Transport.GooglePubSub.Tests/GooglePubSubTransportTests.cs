@@ -98,6 +98,7 @@ public class GooglePubSubTransportTests
         var transport = new GooglePubSubTransport(options);
 
         options.ProjectId = "another-project";
+        options.ResourceNamePrefix = "another-prefix-";
         options.ServiceEndpoint = "localhost:8085";
         options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
         options.MaxOutstandingMessages = 10;
@@ -119,6 +120,7 @@ public class GooglePubSubTransportTests
         BuildConfig(new Dictionary<string, string?>
         {
             ["ProjectId"] = "another-project",
+            ["ResourceNamePrefix"] = "another-prefix-",
             ["ThrowOnMissingTopicWhenPublishing"] = "false",
             ["ServiceEndpoint"] = "localhost:8085",
             ["EmulatorDetection"] = "EmulatorOnly",
@@ -155,6 +157,7 @@ public class GooglePubSubTransportTests
         var transport = new GooglePubSubTransport(options);
 
         options.ProjectId = "another-project";
+        options.ResourceNamePrefix = "another-prefix-";
         options.ServiceEndpoint = "localhost:8085";
         options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
         options.MaxOutstandingMessages = 10;
@@ -168,6 +171,7 @@ public class GooglePubSubTransportTests
         Assert.Multiple(() =>
         {
             Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
+            Assert.That(settings.ResourceNamePrefix, Is.EqualTo("my-prefix-"));
             Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
             Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
@@ -226,6 +230,7 @@ public class GooglePubSubTransportTests
         Assert.Multiple(() =>
         {
             Assert.That(settings.ProjectId, Is.EqualTo(expectedProjectId));
+            Assert.That(settings.ResourceNamePrefix, Is.Null);
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.EmulatorOrProduction));
             Assert.That(settings.ServiceEndpoint, Is.Null);
             Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.False);
@@ -239,6 +244,7 @@ public class GooglePubSubTransportTests
         Assert.Multiple(() =>
         {
             Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
+            Assert.That(settings.ResourceNamePrefix, Is.EqualTo("my-prefix-"));
             Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
             Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
@@ -251,6 +257,7 @@ public class GooglePubSubTransportTests
     static IConfiguration ConfiguredValues() => BuildConfig(new Dictionary<string, string?>
     {
         ["ProjectId"] = "my-project",
+        ["ResourceNamePrefix"] = "my-prefix-",
         ["ThrowOnMissingTopicWhenPublishing"] = "true",
         ["ServiceEndpoint"] = "pubsub.europe-west1.rep.googleapis.com",
         ["EmulatorDetection"] = "ProductionOnly",

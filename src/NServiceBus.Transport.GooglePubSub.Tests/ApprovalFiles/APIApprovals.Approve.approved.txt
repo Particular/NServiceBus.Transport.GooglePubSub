@@ -17,6 +17,7 @@ namespace Transport.GooglePubSub
         public long? MaxOutstandingMessages { get; set; }
         public string? ProjectId { get; set; }
         public System.TimeSpan? PublishDelay { get; set; }
+        public string? ResourceNamePrefix { get; set; }
         public string? ServiceEndpoint { get; set; }
         public bool ThrowOnMissingTopicWhenPublishing { get; set; }
     }

@@ -27,6 +27,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | Property | Default | Purpose |
 |---|---|---|
 | `ProjectId` | `null` | Identifies the project containing the Pub/Sub resources; initialization discovers it when empty. |
+| `ResourceNamePrefix` | `null` | Prepended to every queue, topic, and subscription name the transport generates by default, including default event topics. Lets multiple deployments share one Pub/Sub project without colliding. Explicit `Topology.PublishTo`/`SubscribeTo` topic ids are used as given. |
 | `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. |
 | `EmulatorDetection` | `EmulatorOrProduction` | Selects the emulator when `PUBSUB_EMULATOR_HOST` is set, or production otherwise. |
 | `MaxOutstandingMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
@@ -39,7 +40,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 
 ## Configuration lifecycle
 
-The options object stays mutable. The transport copies all eight values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
+The options object stays mutable. The transport copies all values into a private options snapshot during construction. Later mutations or configuration binding cannot change that transport.
 
 Omitting the constructor argument, or passing `null`, uses the options defaults. Each transport captures its own settings, even when transports share an options object.
 

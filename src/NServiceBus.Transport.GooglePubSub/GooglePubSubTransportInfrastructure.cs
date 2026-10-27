@@ -127,7 +127,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
         // Pub/Sub topic/subscription IDs: start with a letter, then letters, digits,
         // '-', '_', '.', '~', '+' or '%', 3-255 characters.
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(settings.ResourceNamePrefix);
 
         if (address.Qualifier is { Length: > 0 } qualifier)
         {

@@ -1,6 +1,7 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
 using NUnit.Framework;
@@ -37,4 +38,29 @@ public class GooglePubSubTransportInfrastructureTests
     [Test]
     public async Task WhenAllOrAggregate_NoFailures_CompletesNormally() =>
         await Assert.DoesNotThrowAsync(() => GooglePubSubTransportInfrastructure.ProvisionQueues([Task.CompletedTask, Task.CompletedTask])).ConfigureAwait(false);
+
+    [Test]
+    public async Task ToTransportAddress_NoPrefix_ReturnsAddressUnchanged()
+    {
+        var infrastructure = await CreateInfrastructure(resourceNamePrefix: null, CancellationToken.None).ConfigureAwait(false);
+
+        Assert.That(infrastructure.ToTransportAddress(new QueueAddress("queue")), Is.EqualTo("queue"));
+    }
+
+    [Test]
+    public async Task ToTransportAddress_WithPrefix_PrependsPrefix()
+    {
+        var infrastructure = await CreateInfrastructure(resourceNamePrefix: "dev-", CancellationToken.None).ConfigureAwait(false);
+
+        Assert.That(infrastructure.ToTransportAddress(new QueueAddress("queue", discriminator: "discriminator", qualifier: "qualifier")), Is.EqualTo("dev-qualifier.queue-discriminator"));
+    }
+
+    static async Task<GooglePubSubTransportInfrastructure> CreateInfrastructure(string? resourceNamePrefix, CancellationToken cancellationToken)
+    {
+        var options = new GooglePubSubTransportOptions { ProjectId = "project", ResourceNamePrefix = resourceNamePrefix };
+        var settings = await new GooglePubSubTransport(options).CreateSettings(cancellationToken).ConfigureAwait(false);
+        var hostSettings = new HostSettings("endpoint", string.Empty, new StartupDiagnosticEntries(), (_, _, _) => { }, true);
+
+        return new GooglePubSubTransportInfrastructure(settings, new PubSubEventTopology(), hostSettings, [], []);
+    }
 }

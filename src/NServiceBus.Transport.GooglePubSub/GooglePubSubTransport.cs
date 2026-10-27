@@ -32,6 +32,7 @@ public class GooglePubSubTransport : TransportDefinition
         capturedOptions = new GooglePubSubTransportOptions
         {
             ProjectId = options.ProjectId,
+            ResourceNamePrefix = options.ResourceNamePrefix,
             MaxOutstandingMessages = options.MaxOutstandingMessages,
             MaxOutstandingBytes = options.MaxOutstandingBytes,
             PublishDelay = options.PublishDelay,
@@ -58,6 +59,7 @@ public class GooglePubSubTransport : TransportDefinition
         ArgumentNullException.ThrowIfNull(sendingAddresses);
 
         var settings = await CreateSettings(cancellationToken).ConfigureAwait(false);
+        Topology.ResourceNamePrefix = settings.ResourceNamePrefix;
         var infrastructure = new GooglePubSubTransportInfrastructure(settings, Topology, hostSettings, receivers, sendingAddresses);
         await infrastructure.InstallAsync(cancellationToken).ConfigureAwait(false);
         return infrastructure;
