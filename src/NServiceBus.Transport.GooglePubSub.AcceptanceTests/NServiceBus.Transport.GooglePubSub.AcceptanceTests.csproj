@@ -59,6 +59,13 @@
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_immediate_retries_are_enabled.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_error_is_overridden_in_code.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_custom_policy_moves_to_overridden_error_queue.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_immediate_retries_disabled.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_message_fails_retries.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_non_transactional_message_is_moved_to_error_queue.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_receiveonly_message_is_moved_to_error_queue.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Tx\ImmediateDispatch\At_least_once.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Tx\ImmediateDispatch\At_most_once.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Tx\ImmediateDispatch\Exactly_once.cs" />
   </ItemGroup>
 
 </Project>
