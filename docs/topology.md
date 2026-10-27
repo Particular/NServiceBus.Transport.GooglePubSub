@@ -40,6 +40,10 @@ Unsubscribing stops the local pump and deletes the endpoint's subscription on th
 
 The receiver pulls from each event subscription separately. When the endpoint starts, the receiver lists the subscriptions in the project and pulls from every subscription whose ID matches the ID above for its topic. A subscription created by an earlier run or by deployment therefore keeps delivering events after a restart, even when the endpoint does not call `Subscribe`. While the endpoint runs, subscribing and unsubscribing start and stop pulls. NServiceBus core sets the rules for this, including receiving from existing subscriptions without a `Subscribe` call, in its [message receiver contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#subscriptions).
 
+The receiver matches a subscription by its ID and its topic, without consulting `Topology`. Core passes the endpoint's event types only to `SubscribeAll`, so they are not known when the receiver lists subscriptions at startup. When an endpoint changes the topic an event type maps to, it keeps pulling from its subscription on the previous topic. `Unsubscribe` deletes only the subscriptions for the current mapping. To stop receiving from the previous topic, delete that subscription during deployment.
+
+Event types that map to the same topic share the endpoint's one subscription on that topic. Pub/Sub delivers every message to each subscription, so a second subscription on the same topic would deliver each event twice. Unsubscribing from any of these event types deletes the shared subscription, and the endpoint stops receiving all of them until it subscribes again.
+
 Listing requires the `pubsub.subscriptions.list` permission on the project. The receiver reads the list in pages of up to 1,000 subscriptions, so startup takes longer in a project with many subscriptions, including those of other endpoints.
 
 ## What the installer creates
