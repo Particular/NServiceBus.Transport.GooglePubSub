@@ -60,6 +60,8 @@ jobs:
           name: NuGet packages
           path: nugets/
           retention-days: 7
+      - name: Report processor count
+        run: 'Write-Host "ProcessorCount: $([System.Environment]::ProcessorCount)"'
       - name: Run tests
         uses: Particular/run-tests-action@v1.9.0
       - name: Clean up Pub/Sub resources
