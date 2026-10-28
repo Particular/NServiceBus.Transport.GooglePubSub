@@ -61,9 +61,21 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
-        var publisher = await GetOrCreatePublisher(operation.Destination, cancellationToken).ConfigureAwait(false);
+        var destination = ApplyResourceNamePrefix(operation.Destination);
+        var publisher = await GetOrCreatePublisher(destination, cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
     }
+
+    // ToTransportAddress already applies ResourceNamePrefix for a type-routed destination, but core's
+    // "already resolved address" APIs - SetDestination, OverridePublicReturnAddress,
+    // ForwardCurrentMessageTo, AuditProcessedMessagesTo(string) - build a UnicastTransportOperation.Destination
+    // directly, bypassing ToTransportAddress entirely. Re-applying the prefix here, idempotently, closes that
+    // gap the same way Azure Service Bus (DestinationManager.GetDestination) and SQS
+    // (QueueCache.GetPhysicalQueueName) do, each calling their own prefixing logic a second time at dispatch.
+    internal string ApplyResourceNamePrefix(string destination) =>
+        string.IsNullOrEmpty(settings.ResourceNamePrefix) || destination.StartsWith(settings.ResourceNamePrefix, StringComparison.Ordinal)
+            ? destination
+            : settings.ResourceNamePrefix + destination;
 
     // Satellite recoverability bypasses the pipeline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
     static bool TryCaptureSatelliteDelayedRetry(UnicastTransportOperation operation, TransportTransaction transaction)

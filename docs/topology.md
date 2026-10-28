@@ -26,7 +26,9 @@ Sending to a queue whose topic does not exist throws. Sending to a queue whose t
 
 Each concrete event type publishes to its own topic. The default topic ID is `events.{full type name}`. `Topology.PublishTo` and `Topology.SubscribeTo` override it. The publisher and every subscriber must map an event type to the same topic.
 
-`GooglePubSubTransportOptions.ResourceNamePrefix`, when set, is prepended to every default queue and event topic ID the transport generates, including the queue address format above. Asa result, multiple deployments can share one Pub/Sub project without their resource names colliding. It does not change a topic ID passed explicitly to `PublishTo`/`SubscribeTo`.
+`GooglePubSubTransportOptions.ResourceNamePrefix`, when set, is prepended to every default queue and event topic ID the transport generates, including the queue address format above. As a result, multiple deployments can share one Pub/Sub project without their resource names colliding. It does not change a topic ID passed explicitly to `PublishTo`/`SubscribeTo`.
+
+`ToTransportAddress` applies the prefix for a destination core resolves by routing, but core's "already resolved address" APIs - `SetDestination`, `OverridePublicReturnAddress`, `ForwardCurrentMessageTo`, and the string overload of `AuditProcessedMessagesTo` - build a destination directly, without calling `ToTransportAddress`. The dispatcher applies the prefix to every queue destination a second time, idempotently, so these reach the same prefixed address regardless of which path produced the string. Azure Service Bus and SQS apply their own equivalent prefix the same way, for the same reason.
 
 Each subscribing endpoint has one subscription on each event topic, with the ID `{receive address}-{topic ID}`. When that ID exceeds 255 characters, the transport uses `sub-` followed by 16 hexadecimal characters of a SHA-256 hash of the ID.
 
