@@ -83,6 +83,71 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
+    public async Task Initialize_finds_subscription_created_for_mapped_concrete_event_topic()
+    {
+        static void MapTopic(PubSubEventTopology topology)
+        {
+            topology.SubscribeTo<IBaseEvent, ConcreteEvent>();
+            topology.PublishTo<ConcreteEvent>("mapped-topic");
+        }
+
+        var first = await Receiver.Initialize(configureTopology: MapTopic).ConfigureAwait(false);
+        first.Client.MissingSubscriptionIds["input-mapped-topic"] = true;
+        await first.Instance.Subscriptions!.SubscribeAll([new MessageMetadata(typeof(IBaseEvent))], new ContextBag()).ConfigureAwait(false);
+
+        var restarted = await Receiver.Initialize([Subscription("input-mapped-topic", "projects/project/topics/mapped-topic")], configureTopology: MapTopic).ConfigureAwait(false);
+        await restarted.Instance.StartReceive().ConfigureAwait(false);
+        await restarted.Client.WaitForStreams("input-mapped-topic", 1).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Client.CreatedSubscriptionIds, Is.EqualTo(new[] { "input-mapped-topic" }));
+            Assert.That(restarted.PumpedSubscriptionIds(), Is.EquivalentTo(new[] { Input, "input-mapped-topic" }));
+        });
+        await restarted.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Unsubscribe_after_remapping_topic_leaves_subscription_on_previous_topic()
+    {
+        var receiver = await Receiver.Initialize([Subscription("input-old-topic", "projects/project/topics/old-topic")]).ConfigureAwait(false);
+        await receiver.Subscribe().ConfigureAwait(false);
+        await receiver.Instance.StartReceive().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams("input-old-topic", 1).ConfigureAwait(false);
+
+        await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EquivalentTo(new[] { Input, "input-old-topic" }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Unsubscribe_from_one_of_two_event_types_on_same_topic_stops_both()
+    {
+        var receiver = await Receiver.Initialize(configureTopology: topology =>
+        {
+            topology.SubscribeTo<SomeEvent>("shared-topic");
+            topology.SubscribeTo<OtherEvent>("shared-topic");
+        }).ConfigureAwait(false);
+        await receiver.Instance.Subscriptions!.SubscribeAll([new MessageMetadata(typeof(SomeEvent)), new MessageMetadata(typeof(OtherEvent))], new ContextBag()).ConfigureAwait(false);
+        await receiver.Instance.StartReceive().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams("input-shared-topic", 1).ConfigureAwait(false);
+
+        await receiver.Unsubscribe().WaitAsync(Timeout).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(receiver.Client.DeletedSubscriptionIds, Is.EqualTo(new[] { "input-shared-topic" }));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task Unsubscribe_deletes_only_the_event_subscription([Values] bool setupInfrastructure)
     {
         var receiver = await Receiver.Start(subscribeBeforeStart: true, setupInfrastructure: setupInfrastructure).ConfigureAwait(false);
@@ -281,6 +346,12 @@ public class GooglePubSubMessageReceiverTests
 
     sealed class SomeEvent : IEvent;
 
+    sealed class OtherEvent : IEvent;
+
+    interface IBaseEvent : IEvent;
+
+    sealed class ConcreteEvent : IBaseEvent;
+
     sealed class HeldHandler
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -305,7 +376,7 @@ public class GooglePubSubMessageReceiverTests
 
         public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, CancellationToken cancellationToken = default)
         {
-            var receiver = await Initialize(existingSubscriptions, setupInfrastructure, cancellationToken).ConfigureAwait(false);
+            var receiver = await Initialize(existingSubscriptions, setupInfrastructure, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
             {
@@ -323,7 +394,7 @@ public class GooglePubSubMessageReceiverTests
             return receiver;
         }
 
-        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, CancellationToken cancellationToken = default)
+        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, Action<PubSubEventTopology>? configureTopology = null, CancellationToken cancellationToken = default)
         {
             var receiver = new Receiver();
             receiver.Client.ExistingSubscriptions = existingSubscriptions ?? [];
@@ -337,7 +408,14 @@ public class GooglePubSubMessageReceiverTests
                 .SetValue(factory, Task.FromResult<PublisherServiceApiClient>(receiver.Publisher));
 
             var topology = new PubSubEventTopology();
-            topology.SubscribeTo<SomeEvent>("topic-a");
+            if (configureTopology is null)
+            {
+                topology.SubscribeTo<SomeEvent>("topic-a");
+            }
+            else
+            {
+                configureTopology(topology);
+            }
 
             var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
             receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, setupInfrastructure, factory, receiver.Logger, "error", dispatcher);
