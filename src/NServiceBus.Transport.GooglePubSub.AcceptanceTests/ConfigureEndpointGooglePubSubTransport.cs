@@ -52,9 +52,20 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
             topology.SubscribeTo<MultiSubscribeToPolymorphicEvent.IMyEvent, MultiSubscribeToPolymorphicEvent.MyEvent2>();
         }
 
+        // The publisher here publishes SpecificEvent and also publishes IBaseEvent directly
+        // (Publish<IBaseEvent>()), which resolves on the publish side too - GetPublishTopic has no
+        // interface/abstract restriction, so it would otherwise default IBaseEvent to its own topic,
+        // one nothing ever subscribes to, and the dispatcher silently skips that publish. Map both
+        // event types to the same explicit topic so both publishes land where the subscriber listens.
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_subscribing_to_a_base_event.Publisher)))
+        {
+            topology.PublishTo<When_subscribing_to_a_base_event.SpecificEvent>("subscribing-to-a-base-event");
+            topology.PublishTo<When_subscribing_to_a_base_event.IBaseEvent>("subscribing-to-a-base-event");
+        }
+
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_subscribing_to_a_base_event.GeneralSubscriber)))
         {
-            topology.SubscribeTo<When_subscribing_to_a_base_event.IBaseEvent, When_subscribing_to_a_base_event.SpecificEvent>();
+            topology.SubscribeTo<When_subscribing_to_a_base_event.IBaseEvent>("subscribing-to-a-base-event");
         }
 
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_event_implementing_two_unrelated_interfaces.Subscriber)))
