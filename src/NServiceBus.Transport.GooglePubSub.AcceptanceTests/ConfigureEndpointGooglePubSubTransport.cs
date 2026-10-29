@@ -4,11 +4,11 @@ using System;
 using System.Threading.Tasks;
 using AcceptanceTesting.Customization;
 using AcceptanceTesting.Support;
+using global::Transport.GooglePubSub;
 using Routing;
 using Routing.NativePublishSubscribe;
 using Sagas;
 using Versioning;
-using global::Transport.GooglePubSub;
 
 // Overrides IConfigureEndpointTestExecution's fixed signatures, which the shared acceptance-testing
 // package defines without a CancellationToken parameter.
