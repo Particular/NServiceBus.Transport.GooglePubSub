@@ -17,10 +17,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Every test in here that requires delayed delivery (saga timeouts, deferred sends, delayed
-         retries) is skipped automatically via Requires.DelayedDelivery(), driven by
-         TestSuiteConstraints.SupportsDelayedDelivery below - this transport does not support it yet.
-         No file-level exclusions are needed. -->
+    <!-- Requires.DelayedDelivery() skips the tests for saga timeouts, delayed sends, and delayed retries, because
+         TestSuiteConstraints.SupportsDelayedDelivery is false. The transport supports delayed retries but not the other two.
+         See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md. -->
     <PackageReference Include="NServiceBus.AcceptanceTests.Sources" Version="10.2.9" GeneratePathProperty="true" />
   </ItemGroup>
 

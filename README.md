@@ -21,7 +21,7 @@ The unit tests do not need any infrastructure:
 dotnet test src/NServiceBus.Transport.GooglePubSub.Tests
 ```
 
-The transport tests run against Google Cloud Pub/Sub and create topics and subscriptions in your project.
+The transport tests and the acceptance tests run against Google Cloud Pub/Sub and create topics and subscriptions in your project. Run them against Pub/Sub rather than the emulator, because the emulator delivers headers that Pub/Sub drops; see [Message headers](docs/message-headers.md).
 
 1. Sign in the Google Cloud CLI and select your project:
 
@@ -51,6 +51,12 @@ The transport tests run against Google Cloud Pub/Sub and create topics and subsc
    dotnet test src/NServiceBus.Transport.GooglePubSub.TransportTests
    ```
 
+5. Run the acceptance tests:
+
+   ```shell
+   dotnet test src/NServiceBus.Transport.GooglePubSub.AcceptanceTests
+   ```
+
 | Variable | Required | Purpose |
 |---|---|---|
 | `GOOGLE_CLOUD_PROJECT` | Yes | The project ID the tests create resources in. |
@@ -59,7 +65,7 @@ The transport tests run against Google Cloud Pub/Sub and create topics and subsc
 
 ### Cleaning up
 
-The transport tests do not delete the topics and subscriptions they create. Remove them with [scripts/Remove-PubSubResources.ps1](scripts/Remove-PubSubResources.ps1):
+The transport tests and the acceptance tests do not delete the topics and subscriptions they create. Remove them with [scripts/Remove-PubSubResources.ps1](scripts/Remove-PubSubResources.ps1):
 
 ```powershell
 ./scripts/Remove-PubSubResources.ps1 -Project $env:GOOGLE_CLOUD_PROJECT -Prefix $env:PUBSUB_TEST_PREFIX
