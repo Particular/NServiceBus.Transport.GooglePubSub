@@ -16,7 +16,6 @@ using Versioning;
 public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExecution
 {
     public static readonly string ProjectId = Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT");
-    public static readonly string Credentials = Environment.GetEnvironmentVariable("GOOGLE_APPLICATION_CREDENTIALS");
     public static readonly string ResourceNamePrefix = Environment.GetEnvironmentVariable("PUBSUB_TEST_PREFIX");
 
     public Task Configure(string endpointName, EndpointConfiguration configuration, RunSettings settings, PublisherMetadata publisherMetadata)
@@ -24,11 +23,6 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
         if (string.IsNullOrEmpty(ProjectId))
         {
             throw new InvalidOperationException("envvar GOOGLE_CLOUD_PROJECT not set");
-        }
-
-        if (string.IsNullOrEmpty(Credentials))
-        {
-            throw new InvalidOperationException("envvar GOOGLE_APPLICATION_CREDENTIALS not set");
         }
 
         var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, ResourceNamePrefix = ResourceNamePrefix });

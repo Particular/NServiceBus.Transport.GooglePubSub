@@ -39,11 +39,8 @@ The transport tests and the acceptance tests run against Google Cloud Pub/Sub an
 
    ```powershell
    $env:GOOGLE_CLOUD_PROJECT = gcloud config get-value project
-   $env:GOOGLE_APPLICATION_CREDENTIALS = "$env:APPDATA\gcloud\application_default_credentials.json"
    $env:PUBSUB_TEST_PREFIX = "<your-initials>-"
    ```
-
-   On Linux and macOS, the credentials file is `~/.config/gcloud/application_default_credentials.json`.
 
 4. Run the transport tests:
 
@@ -60,7 +57,6 @@ The transport tests and the acceptance tests run against Google Cloud Pub/Sub an
 | Variable | Required | Purpose |
 |---|---|---|
 | `GOOGLE_CLOUD_PROJECT` | Yes | The project ID the tests create resources in. |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Yes | Path to the credentials file the tests authenticate with. |
 | `PUBSUB_TEST_PREFIX` | No | Prepended to every topic and subscription name, so that separate test runs do not share resources. Must start with a letter. |
 
 ### Cleaning up
