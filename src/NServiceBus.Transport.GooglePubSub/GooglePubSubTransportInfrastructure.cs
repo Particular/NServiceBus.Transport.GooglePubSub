@@ -17,16 +17,20 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
     readonly HostSettings hostSettings;
     readonly GooglePubSubTransportSettings settings;
     readonly string[] receiveAddresses;
-    readonly string[] errorQueueAddresses;
-    readonly string[] sendingAddresses;
     readonly GooglePubSubMessageDispatcher dispatcher;
     readonly PubSubClientFactory factory;
+
+    // Internal get access is for the prefix-application tests; InstallAsync is the only other reader.
+    internal string[] ErrorQueueAddresses { get; }
+
+    internal string[] SendingAddresses { get; }
 
     public GooglePubSubTransportInfrastructure(GooglePubSubTransportSettings settings, PubSubEventTopology topology, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
     {
         this.settings = settings;
         this.hostSettings = hostSettings;
-        this.sendingAddresses = sendingAddresses;
+
+        SendingAddresses = sendingAddresses.Select(address => ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, address)).ToArray();
 
         var serviceProvider = hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null;
         factory = new PubSubClientFactory(settings, serviceProvider);
@@ -59,7 +63,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         Receivers = receiverMap;
 
         receiveAddresses = receiverSettings.Select(r => ToTransportAddress(r.ReceiveAddress)).ToArray();
-        errorQueueAddresses = receiverSettings.Select(r => r.ErrorQueue).Distinct(StringComparer.Ordinal).ToArray();
+        ErrorQueueAddresses = receiverSettings.Select(r => ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, r.ErrorQueue)).Distinct(StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>
@@ -78,7 +82,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
         // A queue is a topic plus a subscription with the same ID. Pub/Sub discards messages
         // published to a topic without subscriptions, so a queue never gets only its topic.
-        var addresses = receiveAddresses.Concat(errorQueueAddresses).Concat(sendingAddresses).Distinct(StringComparer.Ordinal);
+        var addresses = receiveAddresses.Concat(ErrorQueueAddresses).Concat(SendingAddresses).Distinct(StringComparer.Ordinal);
         await ProvisionQueues(addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken)), cancellationToken).ConfigureAwait(false);
     }
 
