@@ -1,17 +1,28 @@
 namespace Transport.GooglePubSub;
 
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using NServiceBus.Transport;
+using Encoding = System.Text.Encoding;
 
+// See docs/message-headers.md for the overflow format.
 static class PubSubMessageMapper
 {
+    public const string OverflowHeadersLengthAttribute = "NServiceBus.Transport.GooglePubSub.OverflowHeadersLength";
+
+    const int MaxAttributes = 100;
+    const int MaxAttributeKeyBytes = 256;
+    const int MaxAttributeValueBytes = 1024;
+
     public static PubsubMessage ToPubsubMessage(OutgoingMessage message)
     {
-        var pubSubMessage = new PubsubMessage
-        {
-            Data = ByteString.CopyFrom(message.Body.Span)
-        };
+        var pubSubMessage = new PubsubMessage();
+        Dictionary<string, string>? overflowHeaders = null;
 
         foreach (var header in message.Headers)
         {
@@ -21,10 +32,57 @@ static class PubSubMessageMapper
                 continue;
             }
 
-            // Pub/Sub limits each attribute value to 1 KB. The transport does not yet handle larger headers.
-            pubSubMessage.Attributes[header.Key] = header.Value;
+            // One attribute stays free for the overflow length.
+            if (pubSubMessage.Attributes.Count < MaxAttributes - 1 && FitsInAttribute(header.Key, header.Value))
+            {
+                pubSubMessage.Attributes[header.Key] = header.Value;
+            }
+            else
+            {
+                (overflowHeaders ??= [])[header.Key] = header.Value;
+            }
         }
 
+        if (overflowHeaders is null)
+        {
+            pubSubMessage.Data = ByteString.CopyFrom(message.Body.Span);
+            return pubSubMessage;
+        }
+
+        var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);
+        var data = new byte[headerBytes.Length + message.Body.Length];
+        headerBytes.CopyTo(data, 0);
+        message.Body.Span.CopyTo(data.AsSpan(headerBytes.Length));
+
+        pubSubMessage.Attributes[OverflowHeadersLengthAttribute] = headerBytes.Length.ToString(CultureInfo.InvariantCulture);
+        pubSubMessage.Data = UnsafeByteOperations.UnsafeWrap(data);
         return pubSubMessage;
     }
+
+    public static (Dictionary<string, string> Headers, ReadOnlyMemory<byte> Body) FromPubsubMessage(PubsubMessage message)
+    {
+        var headers = new Dictionary<string, string>(message.Attributes);
+        var data = message.Data.Memory;
+
+        if (!headers.Remove(OverflowHeadersLengthAttribute, out var lengthValue))
+        {
+            return (headers, data);
+        }
+
+        var length = int.Parse(lengthValue, NumberStyles.None, CultureInfo.InvariantCulture);
+        var overflowHeaders = JsonSerializer.Deserialize(data.Span[..length], OverflowHeadersJsonContext.Default.DictionaryStringString)!;
+
+        foreach (var header in overflowHeaders)
+        {
+            headers[header.Key] = header.Value;
+        }
+
+        return (headers, data[length..]);
+    }
+
+    static bool FitsInAttribute(string key, string value) =>
+        Encoding.UTF8.GetByteCount(key) <= MaxAttributeKeyBytes && Encoding.UTF8.GetByteCount(value) <= MaxAttributeValueBytes;
 }
+
+[JsonSerializable(typeof(Dictionary<string, string>))]
+partial class OverflowHeadersJsonContext : JsonSerializerContext;

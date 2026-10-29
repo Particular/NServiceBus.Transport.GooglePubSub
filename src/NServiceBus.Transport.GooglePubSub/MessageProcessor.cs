@@ -35,11 +35,10 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             return ProcessingOutcome.Ack;
         }
 
-        var receivedHeaders = new Dictionary<string, string>(message.Attributes);
+        var (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
         retryState.ApplyRetryHeaders(subscriptionId, message.MessageId, receivedHeaders);
 
         var headers = new Dictionary<string, string>(receivedHeaders);
-        var body = message.Data.Memory;
         var transportTransaction = new TransportTransaction();
         if (retentionPolicy is not null)
         {
