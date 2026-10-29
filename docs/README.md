@@ -15,6 +15,8 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
+These pages describe the current design. While the package version is at most 1.0.0, they carry no migration history from earlier implementations; that history stays in Git and pull requests.
+
 - [Topology](topology.md) — how queues and events map to topics and subscriptions, and which of them the installer creates
 - [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, and which subscription retention it requires
 - [Logging](logging.md) — where the transport gets its logger
