@@ -56,11 +56,6 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
         }
 
         // These publish an interface type directly, which goes to the interface's own default topic.
-        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing.Subscriber3)))
-        {
-            topology.SubscribeTo<When_publishing.IFoo, When_publishing.IFoo>();
-        }
-
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_interface.Subscriber)))
         {
             topology.SubscribeTo<When_publishing_an_interface.IMyEvent, When_publishing_an_interface.IMyEvent>();
