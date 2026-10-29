@@ -33,18 +33,6 @@
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_message_with_TimeToBeReceived_fails.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Audit\When_auditing_message_with_TimeToBeReceived.cs" />
 
-    <!-- These publish/subscribe an interface or abstract event type directly, with no concrete type ever
-       implementing it. Native Pub/Sub topics are per concrete event type (PubSubEventTopology.GetPublishTopic
-       has no such restriction and would happily default one for the interface, but GetSubscribeTopics
-       rejects it, since the usual reason an endpoint subscribes to an unmapped interface/abstract type is
-       a missed Topology.SubscribeTo<TEvent, TConcrete>() registration for a type that really does have several
-       concrete implementations - a mistake this transport would otherwise fail to catch, instead silently
-       listening on a topic nothing ever publishes to). -->
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Routing\When_publishing.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Routing\When_publishing_an_interface.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Routing\When_publishing_an_interface_with_unobtrusive.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Routing\When_publishing_pre_created_interface.cs" />
-
     <!-- These move a message to the error queue (deliberately throwing from a handler, or a core-raised
          failure like a changed saga correlation property), which core's recoverability pipeline records as
          the NServiceBus.ExceptionInfo.StackTrace header via FaultMetadataExtractor.SetExceptionMetadata -

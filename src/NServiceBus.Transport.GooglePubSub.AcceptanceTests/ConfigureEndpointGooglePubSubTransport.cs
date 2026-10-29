@@ -59,13 +59,34 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
         // event types to the same explicit topic so both publishes land where the subscriber listens.
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_subscribing_to_a_base_event.Publisher)))
         {
-            topology.PublishTo<When_subscribing_to_a_base_event.SpecificEvent>("subscribing-to-a-base-event");
-            topology.PublishTo<When_subscribing_to_a_base_event.IBaseEvent>("subscribing-to-a-base-event");
+            topology.PublishTo<When_subscribing_to_a_base_event.SpecificEvent>(BaseEventTopic);
+            topology.PublishTo<When_subscribing_to_a_base_event.IBaseEvent>(BaseEventTopic);
         }
 
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_subscribing_to_a_base_event.GeneralSubscriber)))
         {
-            topology.SubscribeTo<When_subscribing_to_a_base_event.IBaseEvent>("subscribing-to-a-base-event");
+            topology.SubscribeTo<When_subscribing_to_a_base_event.IBaseEvent>(BaseEventTopic);
+        }
+
+        // These publish an interface type directly, which goes to the interface's own default topic.
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing.Subscriber3)))
+        {
+            topology.SubscribeTo<When_publishing.IFoo, When_publishing.IFoo>();
+        }
+
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_interface.Subscriber)))
+        {
+            topology.SubscribeTo<When_publishing_an_interface.IMyEvent, When_publishing_an_interface.IMyEvent>();
+        }
+
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_interface_with_unobtrusive.Subscriber)))
+        {
+            topology.SubscribeTo<When_publishing_an_interface_with_unobtrusive.IMyEvent, When_publishing_an_interface_with_unobtrusive.IMyEvent>();
+        }
+
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_pre_created_interface.Subscriber)))
+        {
+            topology.SubscribeTo<When_publishing_pre_created_interface.IMyEvent, When_publishing_pre_created_interface.IMyEvent>();
         }
 
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_event_implementing_two_unrelated_interfaces.Subscriber)))
@@ -84,6 +105,9 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
             topology.SubscribeTo<When_multiple_versions_of_a_message_is_published.V1Event, When_multiple_versions_of_a_message_is_published.V2Event>();
         }
     }
+
+    // Topic IDs passed to PublishTo/SubscribeTo bypass ResourceNamePrefix, so prefix explicitly to keep concurrent runs apart.
+    static readonly string BaseEventTopic = $"{ResourceNamePrefix}subscribing-to-a-base-event";
 
     public Task Cleanup() => Task.CompletedTask;
 }
