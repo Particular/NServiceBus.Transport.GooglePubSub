@@ -18,7 +18,7 @@ A Pub/Sub subscription that stores messages for an input, error, or audit queue 
 
 ## Resource name prefix
 
-`GooglePubSubTransportOptions.ResourceNamePrefix`, when set, is prepended to every default queue and event topic ID the transport generates. As a result, multiple deployments can share one Pub/Sub project without their resource names colliding. It does not change a topic ID passed explicitly to `PublishTo`/`SubscribeTo`.
+`GooglePubSubTransportOptions.ResourceNamePrefix`, when set, is prepended to every queue address except a topic ID passed explicitly to `PublishTo`/`SubscribeTo`. As a result, multiple deployments can share one Pub/Sub project without their resource names colliding.
 
 `ToTransportAddress` applies the prefix for a destination core resolves by routing. Core's "already resolved address" APIs (`SetDestination`, `OverridePublicReturnAddress`, `ForwardCurrentMessageTo`, and the string overload of `AuditProcessedMessagesTo`) build a destination directly, without calling `ToTransportAddress`. The dispatcher applies the prefix to every queue destination a second time, idempotently, so these reach the same prefixed address regardless of which path produced the string. Azure Service Bus and SQS apply their own equivalent prefix the same way, for the same reason.
 
