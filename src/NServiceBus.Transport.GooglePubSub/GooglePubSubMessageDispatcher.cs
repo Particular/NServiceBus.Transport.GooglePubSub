@@ -109,7 +109,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         }
     }
 
-    static PubsubMessage BuildPubsubMessage(IOutgoingTransportOperation operation)
+    internal static PubsubMessage BuildPubsubMessage(IOutgoingTransportOperation operation)
     {
         var pubSubMessage = new PubsubMessage
         {
@@ -118,6 +118,12 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         foreach (var header in operation.Message.Headers)
         {
+            // MapField throws for a null value. See docs/message-headers.md.
+            if (header.Value is null)
+            {
+                continue;
+            }
+
             // Pub/Sub limits each attribute value to 1 KB. The transport does not yet handle larger headers.
             pubSubMessage.Attributes[header.Key] = header.Value;
         }

@@ -21,7 +21,7 @@ The unit tests do not need any infrastructure:
 dotnet test src/NServiceBus.Transport.GooglePubSub.Tests
 ```
 
-The transport tests run against Google Cloud Pub/Sub and create topics and subscriptions in your project.
+The transport tests and the acceptance tests run against Google Cloud Pub/Sub and create topics and subscriptions in your project. Run them against Pub/Sub rather than the emulator, because the emulator delivers headers that Pub/Sub drops; see [Message headers](docs/message-headers.md).
 
 1. Sign in the Google Cloud CLI and select your project:
 
@@ -39,11 +39,8 @@ The transport tests run against Google Cloud Pub/Sub and create topics and subsc
 
    ```powershell
    $env:GOOGLE_CLOUD_PROJECT = gcloud config get-value project
-   $env:GOOGLE_APPLICATION_CREDENTIALS = "$env:APPDATA\gcloud\application_default_credentials.json"
    $env:PUBSUB_TEST_PREFIX = "<your-initials>-"
    ```
-
-   On Linux and macOS, the credentials file is `~/.config/gcloud/application_default_credentials.json`.
 
 4. Run the transport tests:
 
@@ -51,15 +48,20 @@ The transport tests run against Google Cloud Pub/Sub and create topics and subsc
    dotnet test src/NServiceBus.Transport.GooglePubSub.TransportTests
    ```
 
+5. Run the acceptance tests:
+
+   ```shell
+   dotnet test src/NServiceBus.Transport.GooglePubSub.AcceptanceTests
+   ```
+
 | Variable | Required | Purpose |
 |---|---|---|
 | `GOOGLE_CLOUD_PROJECT` | Yes | The project ID the tests create resources in. |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Yes | Path to the credentials file the tests authenticate with. |
 | `PUBSUB_TEST_PREFIX` | No | Prepended to every topic and subscription name, so that separate test runs do not share resources. Must start with a letter. |
 
 ### Cleaning up
 
-The transport tests do not delete the topics and subscriptions they create. Remove them with [scripts/Remove-PubSubResources.ps1](scripts/Remove-PubSubResources.ps1):
+The transport tests and the acceptance tests do not delete the topics and subscriptions they create. Remove them with [scripts/Remove-PubSubResources.ps1](scripts/Remove-PubSubResources.ps1):
 
 ```powershell
 ./scripts/Remove-PubSubResources.ps1 -Project $env:GOOGLE_CLOUD_PROJECT -Prefix $env:PUBSUB_TEST_PREFIX

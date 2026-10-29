@@ -157,6 +157,12 @@ public abstract class NServiceBusTransportTest
         var sender = await transportDefinition.Initialize(hostSettings, [], sendingAddresses, cancellationToken);
         senders.Add(sender);
 
+        // Same reset as Initialize: creating the sender's Pub/Sub topics/subscriptions takes about 10 seconds.
+        if (!Debugger.IsAttached)
+        {
+            testCancellationTokenSource.CancelAfter(TestTimeout);
+        }
+
         return sender.Dispatcher;
     }
 

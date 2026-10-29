@@ -9,3 +9,7 @@ Google Cloud Pub/Sub accepts an attribute with an empty value on publish, but do
 Code that checks for a header with `ContainsKey` and sets it to an empty string does not work with this transport. Give such marker headers a non-empty value.
 
 The Pub/Sub emulator delivers attributes with empty values. Only tests against Pub/Sub show the problem.
+
+## Headers with null values are not sent
+
+The dispatcher skips a header whose value is null, because a Pub/Sub attribute cannot hold null. The header is missing on the receiving side, as it is for an empty value. Core's header dictionary is typed as non-nullable, but a pipeline behavior can still set a value to null.
