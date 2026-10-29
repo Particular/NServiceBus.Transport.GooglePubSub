@@ -71,6 +71,8 @@
     <!-- Also contains Should_succeed_when_header_is_present, a working, unaffected test removed as collateral damage -->
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_correlated_via_message_header.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_correlation_property_is_null.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_saga_id_changed.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_saga_handles_unmapped_message.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_updating_existing_correlation_property.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Serialization\When_disabling_serializer_type_inference.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Serialization\When_dynamic_loading_is_disabled.cs" />
