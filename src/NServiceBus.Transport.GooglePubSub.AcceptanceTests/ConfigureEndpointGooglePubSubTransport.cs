@@ -34,10 +34,7 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
         return Task.CompletedTask;
     }
 
-    // PubSubEventTopology's own default (one topic per concrete event type, named after its full
-    // type name) is enough for every event in these acceptance tests except the ones below, which
-    // publish or subscribe through a base class or interface - native Pub/Sub topics are per
-    // concrete type, so each needs an explicit SubscribeTo<TEvent, TConcrete>() registration.
+    // Topics are per concrete event type, so a subscriber to a base class or interface needs a mapping. See docs/topology.md.
     static void ApplyMappingsToSupportMultipleInheritance(string endpointName, PubSubEventTopology topology)
     {
         if (endpointName == Conventions.EndpointNamingConvention(typeof(MultiSubscribeToPolymorphicEvent.Subscriber)))
@@ -46,11 +43,7 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
             topology.SubscribeTo<MultiSubscribeToPolymorphicEvent.IMyEvent, MultiSubscribeToPolymorphicEvent.MyEvent2>();
         }
 
-        // The publisher here publishes SpecificEvent and also publishes IBaseEvent directly
-        // (Publish<IBaseEvent>()), which resolves on the publish side too - GetPublishTopic has no
-        // interface/abstract restriction, so it would otherwise default IBaseEvent to its own topic,
-        // one nothing ever subscribes to, and the dispatcher silently skips that publish. Map both
-        // event types to the same explicit topic so both publishes land where the subscriber listens.
+        // The publisher also publishes IBaseEvent directly, so both types must go to the topic the subscriber listens on.
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_subscribing_to_a_base_event.Publisher)))
         {
             topology.PublishTo<When_subscribing_to_a_base_event.SpecificEvent>(BaseEventTopic);

@@ -129,8 +129,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         foreach (var header in operation.Message.Headers)
         {
-            // MapField's indexer throws ArgumentNullException for a null value (unlike an empty
-            // string, which Pub/Sub accepts but silently drops on delivery - see docs/message-headers.md).
+            // MapField throws for a null value. See docs/message-headers.md.
             if (header.Value is null)
             {
                 continue;
