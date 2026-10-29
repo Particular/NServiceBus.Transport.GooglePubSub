@@ -7,7 +7,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Cloud.PubSub.V1;
-using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
 using NServiceBus;
@@ -63,7 +62,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         var destination = ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, operation.Destination);
         var publisher = await GetOrCreatePublisher(destination, cancellationToken).ConfigureAwait(false);
-        await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+        await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation.Message)).ConfigureAwait(false);
     }
 
     // Satellite recoverability bypasses the pipeline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
@@ -95,7 +94,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         try
         {
-            await publisher.PublishAsync(BuildPubsubMessage(operation)).ConfigureAwait(false);
+            await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation.Message)).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
@@ -107,28 +106,6 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
             LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
         }
-    }
-
-    internal static PubsubMessage BuildPubsubMessage(IOutgoingTransportOperation operation)
-    {
-        var pubSubMessage = new PubsubMessage
-        {
-            Data = ByteString.CopyFrom(operation.Message.Body.Span)
-        };
-
-        foreach (var header in operation.Message.Headers)
-        {
-            // MapField throws for a null value. See docs/message-headers.md.
-            if (header.Value is null)
-            {
-                continue;
-            }
-
-            // Pub/Sub limits each attribute value to 1 KB. The transport does not yet handle larger headers.
-            pubSubMessage.Attributes[header.Key] = header.Value;
-        }
-
-        return pubSubMessage;
     }
 
     Task<PublisherClient> GetOrCreatePublisher(string destination, CancellationToken cancellationToken) =>
