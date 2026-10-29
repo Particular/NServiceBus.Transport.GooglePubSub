@@ -31,7 +31,7 @@ public sealed class GooglePubSubTransportOptions
     /// <c>null</c> (the default) adds no prefix.
     /// </summary>
     /// <remarks>
-    /// Applies only to names the transport generates itself. A topic ID passed explicitly to
+    /// Applies to every queue address except a topic ID passed explicitly to
     /// <see cref="PubSubEventTopology.PublishTo{TEvent}"/>/<see cref="PubSubEventTopology.SubscribeTo{TEvent}"/>
     /// is used exactly as given. The prefix must itself start with a letter to keep the combined
     /// name valid; see <c>docs/topology.md</c> for Pub/Sub's naming rules.

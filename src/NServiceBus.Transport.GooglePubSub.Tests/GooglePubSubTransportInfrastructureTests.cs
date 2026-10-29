@@ -55,12 +55,29 @@ public class GooglePubSubTransportInfrastructureTests
         Assert.That(infrastructure.ToTransportAddress(new QueueAddress("queue", discriminator: "discriminator", qualifier: "qualifier")), Is.EqualTo("dev-qualifier.queue-discriminator"));
     }
 
-    static async Task<GooglePubSubTransportInfrastructure> CreateInfrastructure(string? resourceNamePrefix, CancellationToken cancellationToken)
+    [Test]
+    public async Task ErrorQueueAddresses_WithPrefix_PrependsPrefix()
+    {
+        var receivers = new[] { new ReceiveSettings("main", new QueueAddress("input"), false, false, "error") };
+        var infrastructure = await CreateInfrastructure(resourceNamePrefix: "dev-", CancellationToken.None, receiverSettings: receivers).ConfigureAwait(false);
+
+        Assert.That(infrastructure.ErrorQueueAddresses, Is.EqualTo(new[] { "dev-error" }));
+    }
+
+    [Test]
+    public async Task SendingAddresses_WithPrefix_PrependsPrefix()
+    {
+        var infrastructure = await CreateInfrastructure(resourceNamePrefix: "dev-", CancellationToken.None, sendingAddresses: ["audit"]).ConfigureAwait(false);
+
+        Assert.That(infrastructure.SendingAddresses, Is.EqualTo(new[] { "dev-audit" }));
+    }
+
+    static async Task<GooglePubSubTransportInfrastructure> CreateInfrastructure(string? resourceNamePrefix, CancellationToken cancellationToken, ReceiveSettings[]? receiverSettings = null, string[]? sendingAddresses = null)
     {
         var options = new GooglePubSubTransportOptions { ProjectId = "project", ResourceNamePrefix = resourceNamePrefix };
         var settings = await new GooglePubSubTransport(options).CreateSettings(cancellationToken).ConfigureAwait(false);
         var hostSettings = new HostSettings("endpoint", string.Empty, new StartupDiagnosticEntries(), (_, _, _) => { }, true);
 
-        return new GooglePubSubTransportInfrastructure(settings, new PubSubEventTopology(), hostSettings, [], []);
+        return new GooglePubSubTransportInfrastructure(settings, new PubSubEventTopology(), hostSettings, receiverSettings ?? [], sendingAddresses ?? []);
     }
 }

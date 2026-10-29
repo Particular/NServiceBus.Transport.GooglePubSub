@@ -114,33 +114,6 @@ public class DispatcherTests
     }
 
     [Test]
-    public async Task ApplyResourceNamePrefix_NoPrefixConfigured_ReturnsDestinationUnchanged()
-    {
-        var dispatcher = await CreateDispatcher(CancellationToken.None).ConfigureAwait(false);
-
-        Assert.That(dispatcher.ApplyResourceNamePrefix("destination"), Is.EqualTo("destination"));
-    }
-
-    [Test]
-    public async Task ApplyResourceNamePrefix_DestinationWithoutPrefix_PrependsPrefix()
-    {
-        var dispatcher = await CreateDispatcher(CancellationToken.None, resourceNamePrefix: "dev-").ConfigureAwait(false);
-
-        Assert.That(dispatcher.ApplyResourceNamePrefix("destination"), Is.EqualTo("dev-destination"));
-    }
-
-    [Test]
-    public async Task ApplyResourceNamePrefix_DestinationAlreadyHasPrefix_IsIdempotent()
-    {
-        var dispatcher = await CreateDispatcher(CancellationToken.None, resourceNamePrefix: "dev-").ConfigureAwait(false);
-
-        // Covers a destination core resolved via ToTransportAddress (already prefixed) reaching Send
-        // a second time, and SetDestination/OverridePublicReturnAddress/ForwardCurrentMessageTo/
-        // AuditProcessedMessagesTo(string) built from an already-prefixed literal address.
-        Assert.That(dispatcher.ApplyResourceNamePrefix("dev-destination"), Is.EqualTo("dev-destination"));
-    }
-
-    [Test]
     public async Task SatelliteRetry_MissingTimestamp_FailsWithoutScheduling()
     {
         var dispatcher = await CreateDispatcher(CancellationToken.None).ConfigureAwait(false);
@@ -184,9 +157,9 @@ public class DispatcherTests
     ];
 
     // The delay check runs before any Pub/Sub client is created, so no service is needed.
-    static async Task<GooglePubSubMessageDispatcher> CreateDispatcher(CancellationToken cancellationToken, string? resourceNamePrefix = null)
+    static async Task<GooglePubSubMessageDispatcher> CreateDispatcher(CancellationToken cancellationToken)
     {
-        var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project", ResourceNamePrefix = resourceNamePrefix }).CreateSettings(cancellationToken).ConfigureAwait(false);
+        var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
         return new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), NullLogger<GooglePubSubMessageDispatcher>.Instance);
     }
 
