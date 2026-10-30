@@ -87,7 +87,11 @@ static class PubSubMessageMapper
     }
 
     static bool FitsInAttribute(string key, string value) =>
-        Encoding.UTF8.GetByteCount(key) <= MaxAttributeKeyBytes && Encoding.UTF8.GetByteCount(value) <= MaxAttributeValueBytes;
+        FitsInUtf8Bytes(key, MaxAttributeKeyBytes) && FitsInUtf8Bytes(value, MaxAttributeValueBytes);
+
+    // A UTF-16 code unit encodes to one to three UTF-8 bytes, so only lengths between the two bounds need a byte count.
+    static bool FitsInUtf8Bytes(string value, int maxBytes) =>
+        value.Length <= maxBytes / 3 || (value.Length <= maxBytes && Encoding.UTF8.GetByteCount(value) <= maxBytes);
 }
 
 [JsonSerializable(typeof(Dictionary<string, string>))]
