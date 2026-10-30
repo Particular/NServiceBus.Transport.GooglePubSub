@@ -26,6 +26,8 @@ When the receiver finds that attribute, it reads the JSON from the start of `Dat
 
 A consumer that reads the subscription without NServiceBus must apply the same rule when the attribute is present.
 
+The overflow JSON adds to the size of the message. Pub/Sub [limits a publish request](https://cloud.google.com/pubsub/quotas) to 10,000,000 bytes. The dispatcher does not check that limit, so a message whose body and overflow headers exceed it fails to publish.
+
 ## Headers with empty values are dropped
 
 Google Cloud Pub/Sub accepts an attribute with an empty value on publish, but does not deliver it. The Pub/Sub emulator does deliver it. The dispatcher skips a header whose value is an empty string, so the header is missing on the receiving side in every case: against Pub/Sub or the emulator, and whether the other headers travel as attributes or in the body. The transport does not log the skipped header.
