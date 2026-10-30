@@ -65,7 +65,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         this.limitations = limitations;
         concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, retentionPolicy);
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, retentionPolicy);
 
         if (subscriptionManager is null)
         {

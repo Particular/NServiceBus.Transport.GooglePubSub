@@ -135,7 +135,7 @@ public class SubscriptionRetentionPolicyTests
                     [Headers.DelayedRetriesTimestamp] = DateTimeOffsetHelper.ToWireFormattedString(Now)
                 }));
                 return Task.FromResult(ErrorHandleResult.Handled);
-            }, (_, _, _) => criticalErrors++, policy);
+            }, (_, _, _) => criticalErrors++, logger, policy);
 
         var outcome = await processor.Process("input", message).ConfigureAwait(false);
 

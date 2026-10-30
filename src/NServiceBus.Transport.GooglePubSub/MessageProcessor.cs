@@ -2,17 +2,19 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using BitFaster.Caching.Lru;
 using Google.Cloud.PubSub.V1;
+using Microsoft.Extensions.Logging;
 using NServiceBus.Extensibility;
 using NServiceBus.Transport;
 
 /// <summary>
 /// Runs the NServiceBus pipeline for one received message and decides how the pump completes it.
 /// </summary>
-sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, SubscriptionRetentionPolicy? retentionPolicy = null)
+sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, SubscriptionRetentionPolicy? retentionPolicy = null)
 {
     // In-memory failure counting in an LRU cache, same approach as the SQS and RabbitMQ transports.
     // TODO look at alternatives (delivery_attempt + dead-letter topic) as it's imprecise when scaled out across instances.
@@ -100,5 +102,18 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             retryState.Clear(subscriptionId, message.MessageId);
             return ProcessingOutcome.Ack;
         }
+    }
+
+    // Pub/Sub has no native per-message expiry, so this compares the attribute the dispatcher wrote
+    // against the message's own broker-assigned publish time. See docs/decisions/2026-10-30-time-to-be-received.md.
+    static bool IsExpired(PubsubMessage message, string rawTimeToBeReceived)
+    {
+        if (message.PublishTime is not { } publishTime)
+        {
+            return false;
+        }
+
+        var timeToBeReceived = TimeSpan.ParseExact(rawTimeToBeReceived, "c", CultureInfo.InvariantCulture);
+        return publishTime.ToDateTimeOffset() + timeToBeReceived < DateTimeOffset.UtcNow;
     }
 }

@@ -14,6 +14,9 @@ using NServiceBus.Transport;
 
 sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
 {
+    // Pub/Sub has no native per-message expiry. See docs/decisions/2026-10-30-time-to-be-received.md.
+    internal const string TimeToBeReceivedAttribute = "NServiceBus.Transport.GooglePubSub.TimeToBeReceived";
+
     // PublisherClient owns batching and must remain long-lived. Lazy<Task> prevents duplicate creation per destination.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
 

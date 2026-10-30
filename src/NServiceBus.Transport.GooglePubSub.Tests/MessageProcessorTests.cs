@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
+using Google.Protobuf.WellKnownTypes;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 [TestFixture]
@@ -290,7 +292,8 @@ public class MessageProcessorTests
 
                 return Task.FromResult(ErrorHandleResult.Handled);
             },
-            (_, _, _) => criticalErrors++);
+            (_, _, _) => criticalErrors++,
+            NullLogger.Instance);
 
         var outcome = await processor.Process(Subscription, Message()).ConfigureAwait(false);
 
@@ -304,6 +307,75 @@ public class MessageProcessorTests
         });
     }
 
+    [Test]
+    public async Task Process_TimeToBeReceivedExpired_DiscardsWithoutProcessing()
+    {
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+        var processor = CreateProcessor();
+        var message = Message();
+        message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow.AddMinutes(-5));
+        message.Attributes[GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(1).ToString("c");
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(0));
+            Assert.That(errorContexts, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Process_TimeToBeReceivedNotExpired_ProcessesAndStripsAttribute()
+    {
+        Dictionary<string, string>? receivedHeaders = null;
+        handler = context =>
+        {
+            receivedHeaders = context.Headers;
+            return Task.CompletedTask;
+        };
+        var processor = CreateProcessor();
+        var message = Message();
+        message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow);
+        message.Attributes[GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(5).ToString("c");
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(receivedHeaders, Does.Not.ContainKey(GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute));
+        });
+    }
+
+    [Test]
+    public async Task Process_TimeToBeReceivedWithoutPublishTime_ProcessesNormally()
+    {
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+        var processor = CreateProcessor();
+        var message = Message();
+        message.Attributes[GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute] = TimeSpan.FromSeconds(1).ToString("c");
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(1));
+        });
+    }
+
     MessageProcessor CreateProcessor() =>
         new(
             "input",
@@ -313,7 +385,8 @@ public class MessageProcessorTests
                 errorContexts.Add(context);
                 return Task.FromResult(errorHandlers.Dequeue()(context));
             },
-            (_, _, _) => Assert.Fail("Critical error raised"));
+            (_, _, _) => Assert.Fail("Critical error raised"),
+            NullLogger.Instance);
 
     // Simulates AckDeadlineDelayedRetry, which stores the retry in the transport transaction.
     static Func<ErrorContext, ErrorHandleResult> ScheduleDelayedRetry(TimeSpan delay, string retries, Dictionary<string, string>? retryHeaders = null) => context =>

@@ -26,6 +26,7 @@ These pages describe the current design. While the package version is at most 1.
 - [Share one service endpoint between publisher and subscriber clients](decisions/2026-10-15-shared-service-endpoint.md) — why `ServiceEndpoint` is a single transport-wide setting rather than one per direction
 - [Receive via SubscriberServiceApiClient's StreamingPull](decisions/2026-10-20-streaming-pull.md) — why receiving is built on the lower-level client and a `StreamingPull` connection, not `SubscriberClient` or unary `Pull`
 - [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md) — why delayed retries are limited to 600 seconds, how they guard against subscription retention expiry, and why delayed sends and saga timeouts throw
+- [Enforce TimeToBeReceived against each message's own publish time](decisions/2026-10-30-time-to-be-received.md) — how the transport enforces `TimeToBeReceived` without Pub/Sub's native support for it, and why clock-skew correction is not applied
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
 - [Trimming and Native AOT](trimming-and-aot.md) — why the transport enables the trim and AOT analyzers instead of claiming compatibility, and how to recheck

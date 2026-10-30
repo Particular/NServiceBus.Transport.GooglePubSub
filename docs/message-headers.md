@@ -37,3 +37,7 @@ Code that checks for a header with `ContainsKey` and sets it to an empty string 
 ## Headers with null values are not sent
 
 The dispatcher skips a header whose value is null, because a Pub/Sub attribute cannot hold null. The header is missing on the receiving side, as it is for an empty value. Core's header dictionary is typed as non-nullable, but a pipeline behavior can still set a value to null.
+
+## TimeToBeReceived
+
+The dispatcher also writes `NServiceBus.Transport.GooglePubSub.TimeToBeReceived`, an attribute reserved for enforcing `TimeToBeReceived`, which Pub/Sub has no native equivalent for. The receiver removes it before any header reaches the pipeline. A consumer that reads the subscription without NServiceBus sees this attribute on a message that was sent with `TimeToBeReceived` and should ignore it. See [Enforce TimeToBeReceived against each message's own publish time](decisions/2026-10-30-time-to-be-received.md).
