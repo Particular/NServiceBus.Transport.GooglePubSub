@@ -21,6 +21,12 @@ static class PubSubMessageMapper
 
     public static PubsubMessage ToPubsubMessage(OutgoingMessage message)
     {
+        if (message.Headers.ContainsKey(OverflowHeadersLengthAttribute))
+        {
+            throw new InvalidOperationException(
+                $"The header '{OverflowHeadersLengthAttribute}' is reserved by the Google Pub/Sub transport. Remove it from message '{message.MessageId}'.");
+        }
+
         var pubSubMessage = new PubsubMessage();
         Dictionary<string, string>? overflowHeaders = null;
 

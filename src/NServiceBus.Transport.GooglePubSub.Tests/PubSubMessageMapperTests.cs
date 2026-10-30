@@ -110,6 +110,16 @@ public class PubSubMessageMapperTests
         });
     }
 
+    [Test]
+    public void ToPubsubMessage_HeaderNamedAsOverflowLengthAttribute_Throws()
+    {
+        var headers = new Dictionary<string, string> { [PubSubMessageMapper.OverflowHeadersLengthAttribute] = "1" };
+
+        var exception = Assert.Throws<InvalidOperationException>(() => PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body)));
+
+        Assert.That(exception!.Message, Does.Contain(PubSubMessageMapper.OverflowHeadersLengthAttribute).And.Contain("'id'"));
+    }
+
     [TestCaseSource(nameof(RoundTripCases))]
     public void FromPubsubMessage_ReturnsHeadersAndBodyAsSent(Dictionary<string, string> headers, byte[] body)
     {
