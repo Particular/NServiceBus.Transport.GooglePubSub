@@ -28,6 +28,21 @@ public class PubSubMessageMapperTests
         });
     }
 
+    [TestCase(256, 'k', 1024, 'x')]
+    [TestCase(128, 'é', 512, 'é')]
+    public void ToPubsubMessage_NameAndValueAtTheLimit_WritesAttributes(int keyLength, char keyCharacter, int valueLength, char valueCharacter)
+    {
+        var headers = new Dictionary<string, string> { [new string(keyCharacter, keyLength)] = new string(valueCharacter, valueLength) };
+
+        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes, Is.EquivalentTo(headers));
+            Assert.That(message.Data.ToByteArray(), Is.EqualTo(Body));
+        });
+    }
+
     [TestCase(1025, 'x')]
     [TestCase(513, 'é')]
     public void ToPubsubMessage_ValueTooLarge_MovesHeaderToBody(int length, char character)
@@ -45,10 +60,11 @@ public class PubSubMessageMapperTests
         });
     }
 
-    [Test]
-    public void ToPubsubMessage_KeyTooLarge_MovesHeaderToBody()
+    [TestCase(257, 'k')]
+    [TestCase(129, 'é')]
+    public void ToPubsubMessage_KeyTooLarge_MovesHeaderToBody(int length, char character)
     {
-        var key = new string('k', 257);
+        var key = new string(character, length);
         var headers = new Dictionary<string, string> { [key] = "1" };
 
         var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
