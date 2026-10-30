@@ -69,7 +69,8 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     // Satellite recoverability bypasses the pipeline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
     static bool TryCaptureSatelliteDelayedRetry(UnicastTransportOperation operation, TransportTransaction transaction)
     {
-        if (operation.Properties.DelayDeliveryWith is null
+        if (operation.RequiredDispatchConsistency != DispatchConsistency.Default
+            || operation.Properties.DelayDeliveryWith is null
             || operation.Properties.DoNotDeliverBefore is not null
             || !transaction.TryGet(out RecoveringMessage? recovering)
             || operation.Destination != recovering.ReceiveAddress

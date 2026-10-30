@@ -85,6 +85,7 @@ public class DispatcherTests
     [TestCase("invalid-count")]
     [TestCase("wrong-attempt")]
     [TestCase("scheduled-send")]
+    [TestCase("isolated")]
     public async Task DelayedSend_NotMatchingRecoveringMessage_StillThrows(string mismatch)
     {
         var dispatcher = await CreateDispatcher(CancellationToken.None).ConfigureAwait(false);
@@ -92,6 +93,7 @@ public class DispatcherTests
         var message = RetryCopy();
         var destination = "input";
         var properties = new DispatchProperties { DelayDeliveryWith = new DelayDeliveryWith(TimeSpan.FromSeconds(5)) };
+        var consistency = DispatchConsistency.Default;
 
         switch (mismatch)
         {
@@ -116,11 +118,14 @@ public class DispatcherTests
             case "scheduled-send":
                 properties.DoNotDeliverBefore = new DoNotDeliverBefore(DateTimeOffset.UtcNow.AddMinutes(1));
                 break;
+            case "isolated":
+                consistency = DispatchConsistency.Isolated;
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(mismatch), mismatch, "Unknown mismatch");
         }
 
-        var operation = new TransportOperation(message, new UnicastAddressTag(destination), properties);
+        var operation = new TransportOperation(message, new UnicastAddressTag(destination), properties, consistency);
         var exception = await Assert.ThrowsAsync<NotSupportedException>(() => dispatcher.Dispatch(new TransportOperations(operation), transaction)).ConfigureAwait(false);
 
         Assert.Multiple(() =>
