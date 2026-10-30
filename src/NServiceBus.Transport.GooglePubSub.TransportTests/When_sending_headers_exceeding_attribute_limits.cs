@@ -1,5 +1,6 @@
 namespace NServiceBus.TransportTests;
 
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,6 +13,15 @@ using Transport;
 public class When_sending_headers_exceeding_attribute_limits : NServiceBusTransportTest
 {
     const string OverflowHeadersLengthAttribute = "NServiceBus.Transport.GooglePubSub.OverflowHeadersLength";
+
+    [SetUp]
+    public void IgnoreOnEmulator()
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST")))
+        {
+            Assert.Ignore("The Pub/Sub emulator does not enforce attribute limits, so these tests would pass without the overflow.");
+        }
+    }
 
     [Test]
     public async Task Should_receive_value_above_the_limit()

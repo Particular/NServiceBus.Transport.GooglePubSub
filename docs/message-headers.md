@@ -4,7 +4,7 @@ The dispatcher writes each NServiceBus header as a Pub/Sub message attribute wit
 
 ## Headers that exceed attribute limits
 
-Google Cloud Pub/Sub [limits attributes](https://cloud.google.com/pubsub/quotas) to 100 per message, 256 bytes per name, and 1024 bytes per value. Pub/Sub rejects a publish that exceeds a limit with `INVALID_ARGUMENT`. `PublisherClient` sends batched messages in one request, so the rejection also fails every other message in that batch.
+Google Cloud Pub/Sub [limits attributes](https://cloud.google.com/pubsub/quotas) to 100 per message, 256 bytes per name, and 1024 bytes per value. Pub/Sub rejects a publish that exceeds a limit with `INVALID_ARGUMENT`. `PublisherClient` sends batched messages in one request, so the rejection also fails every other message in that batch. The Pub/Sub emulator does not enforce these limits.
 
 NServiceBus sets headers that can exceed these limits:
 
