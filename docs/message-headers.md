@@ -22,7 +22,7 @@ When a header does not fit, the dispatcher writes the message as follows:
 - `Data` starts with the headers that do not fit, as a UTF-8 JSON object, followed by the body bytes.
 - The attribute `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` holds the length of the JSON in bytes, as a decimal number.
 
-When the receiver finds that attribute, it reads the JSON from the start of `Data`, adds those headers to the attributes, and uses the remaining bytes as the body. It does not return the attribute as a header. Messages without overflow have no such attribute, and their `Data` is the body.
+When the receiver finds that attribute, it reads the JSON from the start of `Data`, adds those headers to the attributes, and uses the remaining bytes as the body. It does not return the `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` attribute as a header. Messages without overflow have no such attribute, and their `Data` is the body.
 
 A consumer that reads the subscription without NServiceBus must apply the same rule when the attribute is present.
 
