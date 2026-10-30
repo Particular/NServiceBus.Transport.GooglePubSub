@@ -20,7 +20,7 @@ These pages describe the current design. While the package version is at most 1.
 - [Topology](topology.md) — how queues and events map to topics and subscriptions, and which of them the installer creates
 - [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, and which subscription retention it requires
 - [Logging](logging.md) — where the transport gets its logger
-- [Message headers](message-headers.md) — how headers map to Pub/Sub attributes, and why headers with empty or null values are lost
+- [Message headers](message-headers.md) — how headers map to Pub/Sub attributes, how headers that exceed attribute limits travel in the body, and why headers with empty or null values are lost
 - [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
 - [Exactly-once delivery](decisions/2026-10-14-exactly-once-delivery.md) — why the transport does not expose Pub/Sub's exactly-once delivery setting
 - [Share one service endpoint between publisher and subscriber clients](decisions/2026-10-15-shared-service-endpoint.md) — why `ServiceEndpoint` is a single transport-wide setting rather than one per direction
@@ -53,3 +53,4 @@ Keep this index current when a canonical source is added, replaced, or retired; 
 | Pull request | Decision area |
 |---|---|
 | [#15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15) | Configuration binding, publish batching settings, project ID discovery, and publisher shutdown |
+| [#41](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/41) | Carrying headers that exceed attribute limits in the message body rather than truncating them or always wrapping headers in the body |

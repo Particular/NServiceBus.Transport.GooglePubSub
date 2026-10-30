@@ -36,13 +36,12 @@ public class DispatcherTests
     }
 
     [Test]
-    public void BuildPubsubMessage_SkipsNullHeaderValues()
+    public void ToPubsubMessage_SkipsNullHeaderValues()
     {
         // A pipeline behavior can set a header to null, as the When_message_has_no_id_header acceptance test does.
         var headers = new Dictionary<string, string> { ["present"] = "value", ["cleared"] = null! };
-        var operation = new UnicastTransportOperation(new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty), "destination", []);
 
-        var message = GooglePubSubMessageDispatcher.BuildPubsubMessage(operation);
+        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty));
 
         Assert.Multiple(() =>
         {

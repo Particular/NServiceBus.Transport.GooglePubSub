@@ -1,14 +1,38 @@
 # Message headers
 
-The dispatcher writes each NServiceBus header as a Pub/Sub message attribute with the same name and value. The receiver reads the attributes back as headers.
+The dispatcher writes each NServiceBus header as a Pub/Sub message attribute with the same name and value. The receiver reads the attributes back as headers. A header that does not fit Pub/Sub's attribute limits travels in the message body instead.
+
+## Headers that exceed attribute limits
+
+Google Cloud Pub/Sub [limits attributes](https://cloud.google.com/pubsub/quotas) to 100 per message, 256 bytes per name, and 1024 bytes per value. Pub/Sub rejects a publish that exceeds a limit with `INVALID_ARGUMENT`. `PublisherClient` sends batched messages in one request, so the rejection also fails every other message in that batch. The Pub/Sub emulator does not enforce these limits.
+
+NServiceBus sets headers that can exceed these limits:
+
+- `NServiceBus.ExceptionInfo.StackTrace` holds the full exception text, without a length limit.
+- `NServiceBus.ExceptionInfo.Message` holds up to 16,384 characters.
+- `NServiceBus.ExceptionInfo.Data.*` adds one header for each entry in the exception's `Data` dictionary.
+- `NServiceBus.EnclosedMessageTypes` lists assembly-qualified type names, and grows with each type a message implements.
+
+The first three are set when a message moves to the error queue. If that send failed, the message would return to the queue and fail again indefinitely.
+
+The dispatcher therefore writes only the headers that fit as attributes. A header fits when its name is at most 256 bytes and its value at most 1024 bytes, both in UTF-8, and fewer than 99 attributes are in use. One attribute stays free for the overflow length. The transport reserves the name `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength`, and the dispatcher throws for a message with a header of that name.
+
+When a header does not fit, the dispatcher writes the message as follows:
+
+- `Data` starts with the headers that do not fit, as a UTF-8 JSON object, followed by the body bytes.
+- The attribute `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` holds the length of the JSON in bytes, as a decimal number.
+
+When the receiver finds that attribute, it reads the JSON from the start of `Data`, adds those headers to the attributes, and uses the remaining bytes as the body. It does not return the `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` attribute as a header. Messages without overflow have no such attribute, and their `Data` is the body.
+
+A consumer that reads the subscription without NServiceBus must apply the same rule when the attribute is present.
+
+The overflow JSON adds to the size of the message. Pub/Sub [limits a publish request](https://cloud.google.com/pubsub/quotas) to 10,000,000 bytes. The dispatcher does not check that limit, so a message whose body and overflow headers exceed it fails to publish.
 
 ## Headers with empty values are dropped
 
-Google Cloud Pub/Sub accepts an attribute with an empty value on publish, but does not deliver it. A header whose value is an empty string is therefore missing on the receiving side. Pub/Sub returns no error, and the transport does not log one.
+Google Cloud Pub/Sub accepts an attribute with an empty value on publish, but does not deliver it. The Pub/Sub emulator does deliver it. The dispatcher skips a header whose value is an empty string, so the header is missing on the receiving side in every case: against Pub/Sub or the emulator, and whether the other headers travel as attributes or in the body. The transport does not log the skipped header.
 
 Code that checks for a header with `ContainsKey` and sets it to an empty string does not work with this transport. Give such marker headers a non-empty value.
-
-The Pub/Sub emulator delivers attributes with empty values. Only tests against Pub/Sub show the problem.
 
 ## Headers with null values are not sent
 
