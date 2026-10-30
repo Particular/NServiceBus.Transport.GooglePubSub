@@ -26,8 +26,8 @@ static class PubSubMessageMapper
 
         foreach (var header in message.Headers)
         {
-            // MapField throws for a null value. See docs/message-headers.md.
-            if (header.Value is null)
+            // Pub/Sub does not deliver empty attributes, and MapField throws for null. See docs/message-headers.md.
+            if (string.IsNullOrEmpty(header.Value))
             {
                 continue;
             }

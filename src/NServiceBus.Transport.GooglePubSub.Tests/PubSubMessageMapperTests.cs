@@ -80,6 +80,22 @@ public class PubSubMessageMapperTests
     }
 
     [Test]
+    public void ToPubsubMessage_TooManyHeaders_SkipsEmptyValues()
+    {
+        var headers = Enumerable.Range(0, 150).ToDictionary(i => $"header-{i}", i => i.ToString());
+        headers["header-149"] = string.Empty;
+
+        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+
+        var (overflowHeaders, _) = ReadOverflow(message);
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes.ContainsKey("header-149"), Is.False);
+            Assert.That(overflowHeaders.ContainsKey("header-149"), Is.False);
+        });
+    }
+
+    [Test]
     public void ToPubsubMessage_EmptyBodyWithOverflow_WritesOnlyHeaders()
     {
         var headers = new Dictionary<string, string> { ["large"] = new string('x', 1025) };
