@@ -52,3 +52,4 @@ Keep this index current when a canonical source is added, replaced, or retired; 
 | Pull request | Decision area |
 |---|---|
 | [#15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15) | Configuration binding, publish batching settings, project ID discovery, and publisher shutdown |
+| [#41](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/41) | Carrying headers that exceed attribute limits in the message body rather than truncating them or always wrapping headers in the body |
