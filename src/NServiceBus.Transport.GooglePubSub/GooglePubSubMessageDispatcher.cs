@@ -78,8 +78,6 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
             : settings.ResourceNamePrefix + destination;
 
     // Satellite recoverability bypasses the pipeline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
-    // Reading transaction to enlist an operation is only valid for Default consistency - see
-    // https://github.com/Particular/NServiceBus/blob/master/docs/message-dispatchers.md#dispatch-consistency.
     static bool TryCaptureSatelliteDelayedRetry(UnicastTransportOperation operation, TransportTransaction transaction)
     {
         if (operation.RequiredDispatchConsistency != DispatchConsistency.Default
