@@ -14,9 +14,6 @@ using NServiceBus.Transport;
 
 sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
 {
-    // Pub/Sub has no native per-message expiry. See docs/decisions/2026-10-30-time-to-be-received.md.
-    internal const string TimeToBeReceivedAttribute = "NServiceBus.Transport.GooglePubSub.TimeToBeReceived";
-
     // PublisherClient owns batching and must remain long-lived. Lazy<Task> prevents duplicate creation per destination.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
 
@@ -65,7 +62,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         var destination = ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, operation.Destination);
         var publisher = await GetOrCreatePublisher(destination, cancellationToken).ConfigureAwait(false);
-        await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation.Message)).ConfigureAwait(false);
+        await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
     }
 
     // Satellite recoverability bypasses the pipeline. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
@@ -98,7 +95,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         try
         {
-            await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation.Message)).ConfigureAwait(false);
+            await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {

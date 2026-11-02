@@ -319,7 +319,7 @@ public class MessageProcessorTests
         var processor = CreateProcessor();
         var message = Message();
         message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow.AddMinutes(-5));
-        message.Attributes[GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(1).ToString("c");
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(1).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
 
@@ -343,14 +343,14 @@ public class MessageProcessorTests
         var processor = CreateProcessor();
         var message = Message();
         message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow);
-        message.Attributes[GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(5).ToString("c");
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(5).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
 
         Assert.Multiple(() =>
         {
             Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
-            Assert.That(receivedHeaders, Does.Not.ContainKey(GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute));
+            Assert.That(receivedHeaders, Does.Not.ContainKey(PubSubMessageMapper.TimeToBeReceivedAttribute));
         });
     }
 
@@ -365,7 +365,7 @@ public class MessageProcessorTests
         };
         var processor = CreateProcessor();
         var message = Message();
-        message.Attributes[GooglePubSubMessageDispatcher.TimeToBeReceivedAttribute] = TimeSpan.FromSeconds(1).ToString("c");
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromSeconds(1).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
 

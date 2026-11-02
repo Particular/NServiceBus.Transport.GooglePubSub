@@ -38,6 +38,14 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
         }
 
         var (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
+
+        if (receivedHeaders.Remove(PubSubMessageMapper.TimeToBeReceivedAttribute, out var rawTimeToBeReceived)
+            && IsExpired(message, rawTimeToBeReceived))
+        {
+            TimeToBeReceivedLog.MessageExpired(logger, message.MessageId, rawTimeToBeReceived);
+            return ProcessingOutcome.Ack;
+        }
+
         retryState.ApplyRetryHeaders(subscriptionId, message.MessageId, receivedHeaders);
 
         var headers = new Dictionary<string, string>(receivedHeaders);
