@@ -6,7 +6,7 @@ NServiceBus enables `TimeToBeReceived` only when the transport reports `Transpor
 
 Pub/Sub has no native per-message expiry. Unlike Azure Service Bus's `TimeToLive`, there is no broker setting that discards a message after a configured duration; a subscription's message retention is a single value for every message on it, counted from publish time, and exists to bound storage, not to express an application-level "do not deliver after" constraint.
 
-We checked how other NServiceBus transports solve the same gap:
+Other NServiceBus transports solve the same gap as follows:
 
 - **Azure Service Bus** sets the native `TimeToLive` message property, and the broker enforces it; no transport-side code is needed.
 - **SQS**, which also has no native per-message expiry, enforces it itself: the dispatcher reads `DispatchProperties.DiscardIfNotReceivedBefore.MaxTime` and stores the duration in its own envelope header. On receive, before the message reaches the pipeline, it compares that duration against SQS's own `SentTimestamp` attribute (broker-assigned, not self-reported), corrected for clock skew between the local machine and AWS's server clock, and deletes the message without processing it if expired.
@@ -14,7 +14,7 @@ We checked how other NServiceBus transports solve the same gap:
 
 Pub/Sub gives us an equivalent trustworthy anchor: `PubsubMessage.PublishTime`, a broker-assigned timestamp already used by `SubscriptionRetentionPolicy.ForMessage` to bound delayed retries against subscription retention.
 
-SQS's clock-skew correction has no simple equivalent here. It works by reading the HTTP `Date` response header from its REST API. Pub/Sub's client is gRPC-based: the batching `PublisherClient.PublishAsync` we use exposes no response metadata at all, and even `PublisherServiceApiClient`'s lower-level `CallSettings.ResponseMetadataHandler` would only expose gRPC trailing metadata, not an HTTP-style `Date` header — gRPC does not conventionally surface one. Confirming this needs a live authenticated call against Pub/Sub, which was not available while making this decision.
+SQS's clock-skew correction has no simple equivalent here. It works by reading the HTTP `Date` response header from its REST API. Pub/Sub's client is gRPC-based: the batching `PublisherClient.PublishAsync` the dispatcher uses exposes no response metadata at all, and even `PublisherServiceApiClient`'s lower-level `CallSettings.ResponseMetadataHandler` would only expose gRPC trailing metadata, not an HTTP-style `Date` header — gRPC does not conventionally surface one. Confirming this one way or the other needs a live authenticated call against Pub/Sub, which was not available while making this decision.
 
 ## Decision
 
@@ -46,4 +46,4 @@ Dropping a message before it is ever published would save the publish call, but 
 
 ### Treat a missing `PublishTime` as already expired
 
-Rejected: Pub/Sub is not documented to omit it on a delivered message, so this would only fail closed on an edge case we have not observed, trading a hypothetical, undocumented safety net for making every receive path depend on a field that has never been seen missing.
+Rejected: Pub/Sub is not documented to omit it on a delivered message, so this would only fail closed on an unobserved edge case, trading a hypothetical, undocumented safety net for making every receive path depend on a field that has never been seen missing.
