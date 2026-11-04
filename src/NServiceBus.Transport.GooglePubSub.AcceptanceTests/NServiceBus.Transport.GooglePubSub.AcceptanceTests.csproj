@@ -46,9 +46,11 @@
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_message_with_TimeToBeReceived_fails.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Audit\When_auditing_message_with_TimeToBeReceived.cs" />
 
-    <!-- Should_be_delivered_to_all_subscribers has CancelAfter(10_000), but creating the endpoints' topics and subscriptions
-         takes about 10 seconds, so the test is cancelled before it publishes. Excluding the file also removes Issue_1851. -->
+    <!-- Should_be_delivered_to_all_subscribers in both files has CancelAfter(10_000), but creating the endpoints' topics and
+         subscriptions takes about 10 seconds, so the test is often cancelled before it publishes. Excluding Routing\When_publishing.cs
+         also removes Issue_1851. -->
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Routing\When_publishing.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_publishing_with_outbox.cs" />
   </ItemGroup>
 
 </Project>
