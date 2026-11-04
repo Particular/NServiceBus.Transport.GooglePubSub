@@ -79,6 +79,56 @@ public class PubSubMessageMapperTests
     }
 
     [Test]
+    public void ToPubsubMessage_MaxAttributesHeaders_WritesAttributesAndBody()
+    {
+        var headers = Enumerable.Range(0, 100).ToDictionary(i => $"header-{i}", i => i.ToString());
+
+        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes, Is.EquivalentTo(headers));
+            Assert.That(message.Data.ToByteArray(), Is.EqualTo(Body));
+        });
+    }
+
+    [Test]
+    public void ToPubsubMessage_OneHeaderOverMaxAttributes_KeepsAttributeForOverflowLength()
+    {
+        var headers = Enumerable.Range(0, 101).ToDictionary(i => $"header-{i}", i => i.ToString());
+
+        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+
+        var (overflowHeaders, body) = ReadOverflow(message);
+        var attributeHeaders = message.Attributes.Where(attribute => attribute.Key != PubSubMessageMapper.OverflowHeadersLengthAttribute);
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes, Has.Count.EqualTo(100));
+            Assert.That(overflowHeaders, Has.Count.EqualTo(2));
+            Assert.That(attributeHeaders.Concat(overflowHeaders), Is.EquivalentTo(headers));
+            Assert.That(body, Is.EqualTo(Body));
+        });
+    }
+
+    [Test]
+    public void ToPubsubMessage_MaxAttributesHeadersWithOneTooLarge_KeepsAttributeForOverflowLength()
+    {
+        var headers = Enumerable.Range(0, 100).ToDictionary(i => $"header-{i}", i => i.ToString());
+        headers["header-99"] = new string('x', 1025);
+
+        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+
+        var (overflowHeaders, body) = ReadOverflow(message);
+        var attributeHeaders = message.Attributes.Where(attribute => attribute.Key != PubSubMessageMapper.OverflowHeadersLengthAttribute);
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes, Has.Count.EqualTo(100));
+            Assert.That(attributeHeaders.Concat(overflowHeaders), Is.EquivalentTo(headers));
+            Assert.That(body, Is.EqualTo(Body));
+        });
+    }
+
+    [Test]
     public void ToPubsubMessage_TooManyHeaders_MovesRemainingHeadersToBody()
     {
         var headers = Enumerable.Range(0, 150).ToDictionary(i => $"header-{i}", i => i.ToString());
@@ -156,6 +206,7 @@ public class PubSubMessageMapperTests
         yield return new TestCaseData(new Dictionary<string, string> { ["a"] = "1", ["large"] = new string('x', 1025) }, Body).SetName("Value too large");
         yield return new TestCaseData(new Dictionary<string, string> { [new string('k', 257)] = "1" }, Body).SetName("Key too large");
         yield return new TestCaseData(Enumerable.Range(0, 150).ToDictionary(i => $"header-{i}", i => i.ToString()), Body).SetName("Too many headers");
+        yield return new TestCaseData(Enumerable.Range(0, 101).ToDictionary(i => $"header-{i}", i => i.ToString()), Body).SetName("One header over max attributes");
         yield return new TestCaseData(new Dictionary<string, string> { ["large"] = new string('x', 1025) }, Array.Empty<byte>()).SetName("Empty body with overflow");
     }
 
