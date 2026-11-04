@@ -29,6 +29,7 @@ static class PubSubMessageMapper
 
         var pubSubMessage = new PubsubMessage();
         Dictionary<string, string>? overflowHeaders = null;
+        string? lastAttributeKey = null;
 
         foreach (var header in message.Headers)
         {
@@ -38,10 +39,10 @@ static class PubSubMessageMapper
                 continue;
             }
 
-            // One attribute stays free for the overflow length.
-            if (pubSubMessage.Attributes.Count < MaxAttributes - 1 && FitsInAttribute(header.Key, header.Value))
+            if (pubSubMessage.Attributes.Count < MaxAttributes && FitsInAttribute(header.Key, header.Value))
             {
                 pubSubMessage.Attributes[header.Key] = header.Value;
+                lastAttributeKey = header.Key;
             }
             else
             {
@@ -53,6 +54,13 @@ static class PubSubMessageMapper
         {
             pubSubMessage.Data = ByteString.CopyFrom(message.Body.Span);
             return pubSubMessage;
+        }
+
+        // The overflow length needs an attribute of its own.
+        if (pubSubMessage.Attributes.Count == MaxAttributes)
+        {
+            overflowHeaders[lastAttributeKey!] = pubSubMessage.Attributes[lastAttributeKey!];
+            pubSubMessage.Attributes.Remove(lastAttributeKey!);
         }
 
         var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);

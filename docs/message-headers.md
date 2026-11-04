@@ -15,7 +15,7 @@ NServiceBus sets headers that can exceed these limits:
 
 The first three are set when a message moves to the error queue. If that send failed, the message would return to the queue and fail again indefinitely.
 
-The dispatcher therefore writes only the headers that fit as attributes. A header fits when its name is at most 256 bytes and its value at most 1024 bytes, both in UTF-8, and fewer than 99 attributes are in use. One attribute stays free for the overflow length. The transport reserves the name `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength`, and the dispatcher throws for a message with a header of that name.
+The dispatcher therefore writes only the headers that fit as attributes. A header fits when its name is at most 256 bytes and its value at most 1024 bytes, both in UTF-8, and fewer than 100 attributes are in use. When any header does not fit, the dispatcher also moves the 100th attribute, if there is one, into the body, so that one attribute is free for the overflow length. The transport reserves the name `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength`, and the dispatcher throws for a message with a header of that name.
 
 When a header does not fit, the dispatcher writes the message as follows:
 
