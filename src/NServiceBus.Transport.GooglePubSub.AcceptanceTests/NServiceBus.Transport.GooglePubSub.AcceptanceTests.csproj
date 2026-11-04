@@ -49,39 +49,6 @@
     <!-- Should_be_delivered_to_all_subscribers has CancelAfter(10_000), but creating the endpoints' topics and subscriptions
          takes about 10 seconds, so the test is cancelled before it publishes. Excluding the file also removes Issue_1851. -->
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Routing\When_publishing.cs" />
-
-    <!-- These move a message to the error queue (deliberately throwing from a handler, or a core-raised
-         failure like a changed saga correlation property), which core's recoverability pipeline records as
-         the NServiceBus.ExceptionInfo.StackTrace header via FaultMetadataExtractor.SetExceptionMetadata -
-         exception.ToString(), with no length limit, unlike the Message header which core truncates to
-         16384 characters. Pub/Sub rejects a publish whose attribute value exceeds 1024 bytes - put these back when
-         header size is addressed -->
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_a_message_is_audited.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_publishing_with_outbox.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Outbox\When_blowing_up_just_after_dispatch.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_custom_policy_always_moves_to_error.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Pipeline\When_message_processing_fails.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Pipeline\When_a_message_is_faulted.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_immediate_retries_are_enabled.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_error_is_overridden_in_code.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_custom_policy_moves_to_overridden_error_queue.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_immediate_retries_disabled.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_message_fails_retries.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_non_transactional_message_is_moved_to_error_queue.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_receiveonly_message_is_moved_to_error_queue.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Tx\ImmediateDispatch\At_least_once.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Tx\ImmediateDispatch\At_most_once.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Tx\ImmediateDispatch\Exactly_once.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_correlated_property_value_is_changed.cs" />
-    <!-- Also contains Should_succeed_when_header_is_present, a working, unaffected test removed as collateral damage -->
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_correlated_via_message_header.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_correlation_property_is_null.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_saga_id_changed.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_saga_handles_unmapped_message.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_updating_existing_correlation_property.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Serialization\When_disabling_serializer_type_inference.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Serialization\When_dynamic_loading_is_disabled.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Serialization\When_message_type_header_is_whitespaces.cs" />
   </ItemGroup>
 
 </Project>
