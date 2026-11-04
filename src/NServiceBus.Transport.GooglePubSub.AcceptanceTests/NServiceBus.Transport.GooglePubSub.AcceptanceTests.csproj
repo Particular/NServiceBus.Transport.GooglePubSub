@@ -17,14 +17,28 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Requires.DelayedDelivery() skips the tests for saga timeouts, delayed sends, and delayed retries, because
-         TestSuiteConstraints.SupportsDelayedDelivery is false. The transport supports delayed retries but not the other two.
-         See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md. -->
     <PackageReference Include="NServiceBus.AcceptanceTests.Sources" Version="10.2.9" GeneratePathProperty="true" />
   </ItemGroup>
 
   <!-- Unlike delayed delivery, this package has no Requires.SupportsTTBR()-style guard -->
   <ItemGroup Condition="'$(PkgNServiceBus_AcceptanceTests_Sources)' != ''">
+    <!-- Requires.DelayedDelivery() guards delayed retries, delayed sends, and saga timeouts with one flag. TestSuiteConstraints
+         enables it for the delayed retry tests, so the delayed send and saga timeout tests, which the transport rejects with
+         NotSupportedException, are removed here. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md. -->
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\DelayedDelivery\When_Deferring_a_message.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\DelayedDelivery\When_deferring_a_message_to_the_past.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\DelayedDelivery\When_deferring_outer_send.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\DelayedDelivery\When_deferring_to_non_local.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Registrations\Sagas\When_registering_saga_with_timeouts.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_receiving_multiple_timeouts.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_replying_to_originator_from_a_timeout.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_sagas_share_timeout_messages.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_sending_from_a_saga_timeout.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_started_by_event_from_another_saga.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_timeout_hit_not_found_saga.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_using_a_received_message_for_timeout.cs" />
+    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_using_contain_saga_data.cs" />
+
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_has_expired.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_has_expired_convention.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_has_not_expired.cs" />
