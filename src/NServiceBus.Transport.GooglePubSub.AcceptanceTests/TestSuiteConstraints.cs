@@ -11,8 +11,8 @@ public partial class TestSuiteConstraints
 
     public bool SupportsNativePubSub => true;
 
-    // Delayed sends and saga timeouts are not supported yet.
-    public bool SupportsDelayedDelivery => false;
+    // Enables the delayed retry tests. The project file excludes the delayed send and saga timeout tests, which the transport does not support.
+    public bool SupportsDelayedDelivery => true;
 
     public bool SupportsOutbox => true;
 
