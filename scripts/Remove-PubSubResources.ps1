@@ -10,20 +10,27 @@ if (-not $Prefix -and -not $All) { throw "Specify -Prefix, or -All to delete eve
 # Call the real executable, not gcloud.ps1, so -WhatIf doesn't leak into it
 $gcloud = (Get-Command gcloud -CommandType Application | Select-Object -First 1).Source
 
-# gcloud.cmd runs through cmd.exe, which limits a command line to 8191 characters
+# gcloud deletes the names in one call sequentially, so run several calls at once.
+# gcloud.cmd runs through cmd.exe, which limits a command line to 8191 characters.
 function Remove-Resources([string]$Kind, [string[]]$Names) {
+    $batches = [System.Collections.Generic.List[object]]::new()
     $batch = [System.Collections.Generic.List[string]]::new()
     $length = 0
     foreach ($name in $Names) {
-        if ($batch.Count -and $length + $name.Length -gt 6000) {
-            & $gcloud pubsub $Kind delete @batch --project=$Project --quiet
+        if ($batch.Count -eq 20 -or ($batch.Count -and $length + $name.Length -gt 6000)) {
+            $batches.Add($batch.ToArray())
             $batch.Clear()
             $length = 0
         }
         $batch.Add($name)
         $length += $name.Length + 1
     }
-    if ($batch.Count) { & $gcloud pubsub $Kind delete @batch --project=$Project --quiet }
+    if ($batch.Count) { $batches.Add($batch.ToArray()) }
+
+    $batches | ForEach-Object -ThrottleLimit 8 -Parallel {
+        $names = $_
+        & $using:gcloud pubsub $using:Kind delete @names --project=$using:Project --quiet
+    }
 }
 
 # Without a bundled Python, gcloud.cmd runs every python on PATH to find one, including the Microsoft Store stub
