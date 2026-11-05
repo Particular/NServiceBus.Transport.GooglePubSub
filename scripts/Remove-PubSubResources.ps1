@@ -27,10 +27,13 @@ function Remove-Resources([string]$Kind, [string[]]$Names) {
     }
     if ($batch.Count) { $batches.Add($batch.ToArray()) }
 
-    $batches | ForEach-Object -ThrottleLimit 8 -Parallel {
+    # gcloud reports deletions on stderr, which -Parallel would surface as errors, so print it as host output.
+    # Return the number of failed calls, because the caller cannot see the workers' exit codes.
+    @($batches | ForEach-Object -ThrottleLimit 8 -Parallel {
         $names = $_
-        & $using:gcloud pubsub $using:Kind delete @names --project=$using:Project --quiet
-    }
+        & $using:gcloud pubsub $using:Kind delete @names --project=$using:Project --quiet 2>&1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE) { $true }
+    }).Count
 }
 
 # Without a bundled Python, gcloud.cmd runs every python on PATH to find one, including the Microsoft Store stub
@@ -55,8 +58,8 @@ try {
     }
 
     if ($PSCmdlet.ShouldProcess($Project, "Delete $($subs.Count) subscriptions and $($topics.Count) topics")) {
-        Remove-Resources subscriptions $subs
-        Remove-Resources topics $topics
+        $failed = (Remove-Resources subscriptions $subs) + (Remove-Resources topics $topics)
+        if ($failed) { throw "$failed gcloud delete calls failed. See the errors above." }
     }
 }
 finally {
