@@ -47,8 +47,10 @@ static class PubSubMessageMapper
         Dictionary<string, string>? overflowHeaders = null;
         string? lastAttributeKey = null;
 
-        // One attribute stays free for the overflow length, and one more when TimeToBeReceived also needs a slot.
-        var maxHeaderAttributes = MaxAttributes - 1 - (timeToBeReceived.HasValue ? 1 : 0);
+        // TimeToBeReceived is written unconditionally below, so it always needs a slot. The overflow
+        // length attribute is only needed when something actually overflows, so it is freed reactively
+        // instead of always being reserved - see "Write 100 headers as attributes when none overflow" (#46).
+        var maxHeaderAttributes = MaxAttributes - (timeToBeReceived.HasValue ? 1 : 0);
 
         foreach (var header in message.Headers)
         {
@@ -58,7 +60,7 @@ static class PubSubMessageMapper
                 continue;
             }
 
-            if (pubSubMessage.Attributes.Count < MaxAttributes && FitsInAttribute(header.Key, header.Value))
+            if (pubSubMessage.Attributes.Count < maxHeaderAttributes && FitsInAttribute(header.Key, header.Value))
             {
                 pubSubMessage.Attributes[header.Key] = header.Value;
                 lastAttributeKey = header.Key;
@@ -75,6 +77,13 @@ static class PubSubMessageMapper
         }
         else
         {
+            // The overflow length needs an attribute of its own.
+            if (pubSubMessage.Attributes.Count == maxHeaderAttributes)
+            {
+                overflowHeaders[lastAttributeKey!] = pubSubMessage.Attributes[lastAttributeKey!];
+                pubSubMessage.Attributes.Remove(lastAttributeKey!);
+            }
+
             var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);
             var data = new byte[headerBytes.Length + message.Body.Length];
             headerBytes.CopyTo(data, 0);
@@ -88,19 +97,6 @@ static class PubSubMessageMapper
         {
             pubSubMessage.Attributes[TimeToBeReceivedAttribute] = ttbr.ToString("c", CultureInfo.InvariantCulture);
         }
-        
-        // The overflow length needs an attribute of its own.
-        if (pubSubMessage.Attributes.Count == MaxAttributes)
-        {
-            overflowHeaders[lastAttributeKey!] = pubSubMessage.Attributes[lastAttributeKey!];
-            pubSubMessage.Attributes.Remove(lastAttributeKey!);
-        }
-
-        var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);
-        var data = new byte[headerBytes.Length + message.Body.Length];
-        headerBytes.CopyTo(data, 0);
-        message.Body.Span.CopyTo(data.AsSpan(headerBytes.Length));
-        
 
         return pubSubMessage;
     }
