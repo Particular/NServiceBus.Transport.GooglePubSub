@@ -42,14 +42,11 @@ Other Particular transports handle large headers differently:
 
 The dispatcher writes every header that fits as an attribute and carries the rest in the message body. This behavior is always on.
 
-- A header fits when its name is at most 256 bytes and its value at most 1,024 bytes, both in UTF-8, and an attribute is free.
-- When a header does not fit, `Data` starts with the headers that do not fit, as a UTF-8 JSON object, followed by the body. The attribute `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` holds the length of the JSON in bytes.
-- A message whose headers all fit has no overflow attribute, and its `Data` is the body. The dispatcher fills all 100 attributes in that case. It moves the 100th attribute into overflow only when another header overflows, to free an attribute for the overflow length.
-- The transport reserves the name `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength`. The dispatcher throws for a message with a header of that name.
-- The dispatcher drops headers with empty or null values before it chooses between attributes and overflow, so such a header is missing on every path.
-- The receiver always reads overflow when the attribute is present.
+- A message whose headers all fit is a plain Pub/Sub message. Its headers are attributes, and its `Data` is the body.
+- In a message with overflow, `Data` starts with the headers that do not fit, followed by the body. An attribute marks the message and holds the length of the overflow.
+- The receiver always reads overflow when that attribute is present.
 
-[Message headers](../message-headers.md) describes the format for contributors.
+[Message headers](../message-headers.md) describes the fit rule, the format, the reserved attribute name, and how headers with empty or null values are handled.
 
 Implemented in [pull request #41](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/41) and [pull request #46](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/46).
 
@@ -61,8 +58,8 @@ Implemented in [pull request #41](https://github.com/Particular/NServiceBus.Tran
 - Where a header travels depends on the message. The same header can be an attribute in one message and overflow in another, for example after an edit in ServicePulse. A consumer of raw messages cannot rely on finding any NServiceBus header in the attributes.
 - Pub/Sub features that read attributes or `Data` do not see overflow as headers. A subscription filter cannot match a header in overflow. A topic schema would reject `Data` that starts with the overflow JSON. BigQuery and Cloud Storage subscriptions write the JSON as part of the data. The transport creates no filters or schemas; this affects only subscriptions and topics configured outside the transport.
 - The format is a wire contract between endpoints, and between transport versions for messages in flight. A change to the format needs a receiver that reads both formats until no old messages remain. The overflow attribute name identifies the format, so a new format needs a new attribute name.
-- Overflow JSON adds to the message size. Pub/Sub [limits a publish request](https://cloud.google.com/pubsub/quotas) to 10,000,000 bytes. The dispatcher does not check that limit, so a message whose body and overflow headers exceed it fails to publish. A stack trace of several kilobytes is small against that limit, so this is accepted.
-- When the 100th attribute moves into overflow, which header moves depends on the order of the header dictionary. Every reader through the receiver gets the header either way, so this is accepted.
+- Overflow counts toward Pub/Sub's publish request limit, which the dispatcher does not check, as described in [Message headers](../message-headers.md). A stack trace of several kilobytes is small against the 10,000,000-byte limit, so this is accepted.
+- When the dispatcher moves the 100th attribute into overflow to free an attribute for the overflow length, which header moves depends on the order of the header dictionary. Every reader through the receiver gets the header either way, so this is accepted.
 
 ## Alternative approaches
 
@@ -95,3 +92,7 @@ Writing NServiceBus headers before custom headers would mean that only custom he
 ### Split long values across several attributes
 
 The dispatcher could split a long value, such as `EnclosedMessageTypes` on `;`, across numbered attributes, and the receiver could join them. Nothing would be lost. A stack trace has no length limit, so neither has the number of attributes it needs, and `Message` alone needs up to 16 attributes. A name over 256 bytes, such as a `Data.*` key, cannot be split. Consumers outside NServiceBus would need to join the parts, and no other Particular transport splits headers. Rejected.
+
+### Store headers that do not fit in Cloud Storage
+
+The dispatcher could upload the headers that do not fit to a Cloud Storage object and write a reference to it as an attribute, as the Amazon SQS transport does with S3 for large message bodies. `Data` would stay the body. The transport would then need a bucket, permissions to write and read it, and a way to delete objects after the message is consumed. Each overflowing message would cost an upload and a download. A consumer outside NServiceBus would need access to the bucket to read the headers, which is harder than reading a JSON prefix from `Data`. Overflow headers are at most a few kilobytes, far below the 10,000,000-byte publish limit, so the message itself can carry them. Rejected.
