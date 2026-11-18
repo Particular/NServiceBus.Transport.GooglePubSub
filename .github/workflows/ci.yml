@@ -39,6 +39,10 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+      - name: Report runner location (diagnostic - remove after checking)
+        run: |
+          $info = Invoke-RestMethod -Uri "https://ipinfo.io/json"
+          Write-Host "Runner public IP info: $($info | ConvertTo-Json -Compress)"
       - name: Authenticate to Google Cloud
         id: auth
         uses: google-github-actions/auth@v3
