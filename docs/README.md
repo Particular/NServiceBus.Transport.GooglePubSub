@@ -25,6 +25,7 @@ These pages describe the current design. While the package version is at most 1.
 - [Exactly-once delivery](decisions/2026-10-14-exactly-once-delivery.md) — why the transport does not expose Pub/Sub's exactly-once delivery setting
 - [Share one service endpoint between publisher and subscriber clients](decisions/2026-10-15-shared-service-endpoint.md) — why `ServiceEndpoint` is a single transport-wide setting rather than one per direction
 - [Receive via SubscriberServiceApiClient's StreamingPull](decisions/2026-10-20-streaming-pull.md) — why receiving is built on the lower-level client and a `StreamingPull` connection, not `SubscriberClient` or unary `Pull`
+- [Carry headers that exceed Pub/Sub attribute limits in the message body](decisions/2026-10-31-header-overflow.md) — why headers that do not fit as attributes travel in the body instead of being shortened, always wrapped, or made optional
 - [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md) — why delayed retries are limited to 600 seconds, how they guard against subscription retention expiry, and why delayed sends and saga timeouts throw
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
@@ -53,4 +54,3 @@ Keep this index current when a canonical source is added, replaced, or retired; 
 | Pull request | Decision area |
 |---|---|
 | [#15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15) | Configuration binding, publish batching settings, project ID discovery, and publisher shutdown |
-| [#41](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/41) | Carrying headers that exceed attribute limits in the message body rather than truncating them or always wrapping headers in the body |
