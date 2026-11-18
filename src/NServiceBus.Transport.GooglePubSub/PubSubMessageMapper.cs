@@ -15,21 +15,40 @@ static class PubSubMessageMapper
 {
     public const string OverflowHeadersLengthAttribute = "NServiceBus.Transport.GooglePubSub.OverflowHeadersLength";
 
+    // Pub/Sub has no native per-message expiry. See docs/decisions/2026-10-30-time-to-be-received.md.
+    public const string TimeToBeReceivedAttribute = "NServiceBus.Transport.GooglePubSub.TimeToBeReceived";
+
     const int MaxAttributes = 100;
     const int MaxAttributeKeyBytes = 256;
     const int MaxAttributeValueBytes = 1024;
 
-    public static PubsubMessage ToPubsubMessage(OutgoingMessage message)
+    public static PubsubMessage ToPubsubMessage(IOutgoingTransportOperation operation)
     {
+        var message = operation.Message;
+
         if (message.Headers.ContainsKey(OverflowHeadersLengthAttribute))
         {
             throw new InvalidOperationException(
                 $"The header '{OverflowHeadersLengthAttribute}' is reserved by the Google Pub/Sub transport. Remove it from message '{message.MessageId}'.");
         }
 
+        if (message.Headers.ContainsKey(TimeToBeReceivedAttribute))
+        {
+            throw new InvalidOperationException(
+                $"The header '{TimeToBeReceivedAttribute}' is reserved by the Google Pub/Sub transport. Remove it from message '{message.MessageId}'.");
+        }
+
+        var discardIfNotReceivedBefore = operation.Properties.DiscardIfNotReceivedBefore;
+        TimeSpan? timeToBeReceived = discardIfNotReceivedBefore is not null && discardIfNotReceivedBefore.MaxTime < TimeSpan.MaxValue
+            ? discardIfNotReceivedBefore.MaxTime
+            : null;
+
         var pubSubMessage = new PubsubMessage();
         Dictionary<string, string>? overflowHeaders = null;
         string? lastAttributeKey = null;
+
+        // The TimeToBeReceived attribute always needs a slot; the overflow-length attribute takes one only when a header overflows.
+        var maxHeaderAttributes = MaxAttributes - (timeToBeReceived.HasValue ? 1 : 0);
 
         foreach (var header in message.Headers)
         {
@@ -39,7 +58,7 @@ static class PubSubMessageMapper
                 continue;
             }
 
-            if (pubSubMessage.Attributes.Count < MaxAttributes && FitsInAttribute(header.Key, header.Value))
+            if (pubSubMessage.Attributes.Count < maxHeaderAttributes && FitsInAttribute(header.Key, header.Value))
             {
                 pubSubMessage.Attributes[header.Key] = header.Value;
                 lastAttributeKey = header.Key;
@@ -53,23 +72,30 @@ static class PubSubMessageMapper
         if (overflowHeaders is null)
         {
             pubSubMessage.Data = ByteString.CopyFrom(message.Body.Span);
-            return pubSubMessage;
         }
-
-        // The overflow length needs an attribute of its own.
-        if (pubSubMessage.Attributes.Count == MaxAttributes)
+        else
         {
-            overflowHeaders[lastAttributeKey!] = pubSubMessage.Attributes[lastAttributeKey!];
-            pubSubMessage.Attributes.Remove(lastAttributeKey!);
+            // The overflow length needs an attribute of its own.
+            if (pubSubMessage.Attributes.Count == maxHeaderAttributes)
+            {
+                overflowHeaders[lastAttributeKey!] = pubSubMessage.Attributes[lastAttributeKey!];
+                pubSubMessage.Attributes.Remove(lastAttributeKey!);
+            }
+
+            var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);
+            var data = new byte[headerBytes.Length + message.Body.Length];
+            headerBytes.CopyTo(data, 0);
+            message.Body.Span.CopyTo(data.AsSpan(headerBytes.Length));
+
+            pubSubMessage.Attributes[OverflowHeadersLengthAttribute] = headerBytes.Length.ToString(CultureInfo.InvariantCulture);
+            pubSubMessage.Data = UnsafeByteOperations.UnsafeWrap(data);
         }
 
-        var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);
-        var data = new byte[headerBytes.Length + message.Body.Length];
-        headerBytes.CopyTo(data, 0);
-        message.Body.Span.CopyTo(data.AsSpan(headerBytes.Length));
+        if (timeToBeReceived is { } ttbr)
+        {
+            pubSubMessage.Attributes[TimeToBeReceivedAttribute] = ttbr.ToString("c", CultureInfo.InvariantCulture);
+        }
 
-        pubSubMessage.Attributes[OverflowHeadersLengthAttribute] = headerBytes.Length.ToString(CultureInfo.InvariantCulture);
-        pubSubMessage.Data = UnsafeByteOperations.UnsafeWrap(data);
         return pubSubMessage;
     }
 

@@ -1,7 +1,6 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
@@ -33,21 +32,6 @@ public class DispatcherTests
         var exception = await Assert.ThrowsAsync<NotSupportedException>(() => dispatcher.Dispatch(new TransportOperations(operation), new TransportTransaction())).ConfigureAwait(false);
 
         Assert.That(exception!.Message, Is.EqualTo(ExpectedDelayedDeliveryMessage("message-id")));
-    }
-
-    [Test]
-    public void ToPubsubMessage_SkipsNullHeaderValues()
-    {
-        // A pipeline behavior can set a header to null, as the When_message_has_no_id_header acceptance test does.
-        var headers = new Dictionary<string, string> { ["present"] = "value", ["cleared"] = null! };
-
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("message-id", headers, ReadOnlyMemory<byte>.Empty));
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(message.Attributes["present"], Is.EqualTo("value"));
-            Assert.That(message.Attributes.ContainsKey("cleared"), Is.False);
-        });
     }
 
     [TestCase(0)]

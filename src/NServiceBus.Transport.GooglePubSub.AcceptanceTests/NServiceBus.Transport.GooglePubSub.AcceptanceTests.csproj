@@ -20,7 +20,6 @@
     <PackageReference Include="NServiceBus.AcceptanceTests.Sources" Version="10.2.9" GeneratePathProperty="true" />
   </ItemGroup>
 
-  <!-- Unlike delayed delivery, this package has no Requires.SupportsTTBR()-style guard -->
   <ItemGroup Condition="'$(PkgNServiceBus_AcceptanceTests_Sources)' != ''">
     <!-- Requires.DelayedDelivery() guards delayed retries, delayed sends, and saga timeouts with one flag. TestSuiteConstraints
          enables it for the delayed retry tests, so the delayed send and saga timeout tests, which the transport rejects with
@@ -38,13 +37,6 @@
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_timeout_hit_not_found_saga.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_using_a_received_message_for_timeout.cs" />
     <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Sagas\When_using_contain_saga_data.cs" />
-
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_has_expired.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_has_expired_convention.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_has_not_expired.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\TimeToBeReceived\When_TimeToBeReceived_used_with_unobtrusive_mode.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Recoverability\When_message_with_TimeToBeReceived_fails.cs" />
-    <Compile Remove="$(PkgNServiceBus_AcceptanceTests_Sources)\**\Audit\When_auditing_message_with_TimeToBeReceived.cs" />
 
     <!-- Should_be_delivered_to_all_subscribers in both files has CancelAfter(10_000), but creating the endpoints' topics and
          subscriptions takes about 10 seconds, so the test is often cancelled before it publishes. Excluding Routing\When_publishing.cs

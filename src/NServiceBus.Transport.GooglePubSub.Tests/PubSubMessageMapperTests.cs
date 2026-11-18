@@ -2,10 +2,12 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
-using Google.Cloud.PubSub.V1;
 using global::Transport.GooglePubSub;
+using Google.Cloud.PubSub.V1;
+using NServiceBus.Performance.TimeToBeReceived;
 using NUnit.Framework;
 using Encoding = System.Text.Encoding;
 
@@ -19,7 +21,7 @@ public class PubSubMessageMapperTests
     {
         var headers = new Dictionary<string, string> { ["a"] = "1", ["b"] = new string('x', 1024) };
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         Assert.Multiple(() =>
         {
@@ -34,7 +36,7 @@ public class PubSubMessageMapperTests
     {
         var headers = new Dictionary<string, string> { [new string(keyCharacter, keyLength)] = new string(valueCharacter, valueLength) };
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         Assert.Multiple(() =>
         {
@@ -49,7 +51,7 @@ public class PubSubMessageMapperTests
     {
         var headers = new Dictionary<string, string> { ["small"] = "1", ["large"] = new string(character, length) };
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         var (overflowHeaders, body) = ReadOverflow(message);
         Assert.Multiple(() =>
@@ -67,7 +69,7 @@ public class PubSubMessageMapperTests
         var key = new string(character, length);
         var headers = new Dictionary<string, string> { [key] = "1" };
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         var (overflowHeaders, body) = ReadOverflow(message);
         Assert.Multiple(() =>
@@ -83,7 +85,7 @@ public class PubSubMessageMapperTests
     {
         var headers = Enumerable.Range(0, 100).ToDictionary(i => $"header-{i}", i => i.ToString());
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         Assert.Multiple(() =>
         {
@@ -97,7 +99,7 @@ public class PubSubMessageMapperTests
     {
         var headers = Enumerable.Range(0, 101).ToDictionary(i => $"header-{i}", i => i.ToString());
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         var (overflowHeaders, body) = ReadOverflow(message);
         var attributeHeaders = message.Attributes.Where(attribute => attribute.Key != PubSubMessageMapper.OverflowHeadersLengthAttribute);
@@ -116,7 +118,7 @@ public class PubSubMessageMapperTests
         var headers = Enumerable.Range(0, 100).ToDictionary(i => $"header-{i}", i => i.ToString());
         headers["header-99"] = new string('x', 1025);
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         var (overflowHeaders, body) = ReadOverflow(message);
         var attributeHeaders = message.Attributes.Where(attribute => attribute.Key != PubSubMessageMapper.OverflowHeadersLengthAttribute);
@@ -133,7 +135,7 @@ public class PubSubMessageMapperTests
     {
         var headers = Enumerable.Range(0, 150).ToDictionary(i => $"header-{i}", i => i.ToString());
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         var (overflowHeaders, body) = ReadOverflow(message);
         var attributeHeaders = message.Attributes.Where(attribute => attribute.Key != PubSubMessageMapper.OverflowHeadersLengthAttribute);
@@ -151,7 +153,7 @@ public class PubSubMessageMapperTests
         var headers = Enumerable.Range(0, 150).ToDictionary(i => $"header-{i}", i => i.ToString());
         headers["header-149"] = string.Empty;
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
 
         var (overflowHeaders, _) = ReadOverflow(message);
         Assert.Multiple(() =>
@@ -166,7 +168,7 @@ public class PubSubMessageMapperTests
     {
         var headers = new Dictionary<string, string> { ["large"] = new string('x', 1025) };
 
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, ReadOnlyMemory<byte>.Empty));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, ReadOnlyMemory<byte>.Empty)));
 
         var (overflowHeaders, body) = ReadOverflow(message);
         Assert.Multiple(() =>
@@ -181,15 +183,114 @@ public class PubSubMessageMapperTests
     {
         var headers = new Dictionary<string, string> { [PubSubMessageMapper.OverflowHeadersLengthAttribute] = "1" };
 
-        var exception = Assert.Throws<InvalidOperationException>(() => PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, Body)));
+        var exception = Assert.Throws<InvalidOperationException>(() => PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body))));
 
         Assert.That(exception!.Message, Does.Contain(PubSubMessageMapper.OverflowHeadersLengthAttribute).And.Contain("'id'"));
+    }
+
+    [Test]
+    public void ToPubsubMessage_HeaderNamedAsTimeToBeReceivedAttribute_Throws()
+    {
+        var headers = new Dictionary<string, string> { [PubSubMessageMapper.TimeToBeReceivedAttribute] = "1" };
+
+        var exception = Assert.Throws<InvalidOperationException>(() => PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body))));
+
+        Assert.That(exception!.Message, Does.Contain(PubSubMessageMapper.TimeToBeReceivedAttribute).And.Contain("'id'"));
+    }
+
+    [Test]
+    public void ToPubsubMessage_SkipsNullHeaderValues()
+    {
+        // A pipeline behavior can set a header to null, as the When_message_has_no_id_header acceptance test does.
+        var headers = new Dictionary<string, string> { ["present"] = "value", ["cleared"] = null! };
+
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes["present"], Is.EqualTo("value"));
+            Assert.That(message.Attributes.ContainsKey("cleared"), Is.False);
+        });
+    }
+
+    [Test]
+    public void ToPubsubMessage_WithTimeToBeReceived_WritesAttribute()
+    {
+        var properties = new DispatchProperties { DiscardIfNotReceivedBefore = new DiscardIfNotReceivedBefore(TimeSpan.FromMinutes(5)) };
+
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", [], Body), properties));
+
+        Assert.That(message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute], Is.EqualTo(TimeSpan.FromMinutes(5).ToString("c", CultureInfo.InvariantCulture)));
+    }
+
+    [Test]
+    public void ToPubsubMessage_WithoutTimeToBeReceived_OmitsAttribute()
+    {
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", [], Body)));
+
+        Assert.That(message.Attributes.ContainsKey(PubSubMessageMapper.TimeToBeReceivedAttribute), Is.False);
+    }
+
+    [Test]
+    public void ToPubsubMessage_TimeToBeReceivedIsMaxValue_OmitsAttribute()
+    {
+        var properties = new DispatchProperties { DiscardIfNotReceivedBefore = new DiscardIfNotReceivedBefore(TimeSpan.MaxValue) };
+
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", [], Body), properties));
+
+        Assert.That(message.Attributes.ContainsKey(PubSubMessageMapper.TimeToBeReceivedAttribute), Is.False);
+    }
+
+    [Test]
+    public void ToPubsubMessage_TooManyHeadersWithTimeToBeReceived_ReservesSlotForBoth()
+    {
+        var headers = Enumerable.Range(0, 150).ToDictionary(i => $"header-{i}", i => i.ToString());
+        var properties = new DispatchProperties { DiscardIfNotReceivedBefore = new DiscardIfNotReceivedBefore(TimeSpan.FromMinutes(5)) };
+
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body), properties));
+
+        var (overflowHeaders, body) = ReadOverflow(message);
+        var attributeHeaders = message.Attributes.Where(attribute =>
+            attribute.Key is not (PubSubMessageMapper.OverflowHeadersLengthAttribute or PubSubMessageMapper.TimeToBeReceivedAttribute));
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes, Has.Count.EqualTo(100));
+            Assert.That(message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute], Is.EqualTo(TimeSpan.FromMinutes(5).ToString("c", CultureInfo.InvariantCulture)));
+            Assert.That(attributeHeaders.Concat(overflowHeaders), Is.EquivalentTo(headers));
+            Assert.That(body, Is.EqualTo(Body));
+        });
+    }
+
+    [Test]
+    public void ToPubsubMessage_MaxAttributesHeadersWithTimeToBeReceived_EvictsForTheSlot()
+    {
+        // Every header fits individually, and nothing overflows for its own reason - only combining with
+        // TimeToBeReceived's own reserved slot should push the count over the limit and force an eviction.
+        // 98 headers as attributes + the overflow-length attribute + TimeToBeReceived = 100; the other 2
+        // headers (the one the loop's reserved slot already excludes, and the one evicted to free a slot
+        // for the overflow-length attribute itself) move to the body.
+        var headers = Enumerable.Range(0, 100).ToDictionary(i => $"header-{i}", i => i.ToString());
+        var properties = new DispatchProperties { DiscardIfNotReceivedBefore = new DiscardIfNotReceivedBefore(TimeSpan.FromMinutes(5)) };
+
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, Body), properties));
+
+        var (overflowHeaders, body) = ReadOverflow(message);
+        var attributeHeaders = message.Attributes.Where(attribute =>
+            attribute.Key is not (PubSubMessageMapper.OverflowHeadersLengthAttribute or PubSubMessageMapper.TimeToBeReceivedAttribute));
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Attributes, Has.Count.EqualTo(100));
+            Assert.That(overflowHeaders, Has.Count.EqualTo(2));
+            Assert.That(message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute], Is.EqualTo(TimeSpan.FromMinutes(5).ToString("c", CultureInfo.InvariantCulture)));
+            Assert.That(attributeHeaders.Concat(overflowHeaders), Is.EquivalentTo(headers));
+            Assert.That(body, Is.EqualTo(Body));
+        });
     }
 
     [TestCaseSource(nameof(RoundTripCases))]
     public void FromPubsubMessage_ReturnsHeadersAndBodyAsSent(Dictionary<string, string> headers, byte[] body)
     {
-        var message = PubSubMessageMapper.ToPubsubMessage(new OutgoingMessage("id", headers, body));
+        var message = PubSubMessageMapper.ToPubsubMessage(Operation(new OutgoingMessage("id", headers, body)));
 
         var (receivedHeaders, receivedBody) = PubSubMessageMapper.FromPubsubMessage(message);
 
@@ -209,6 +310,9 @@ public class PubSubMessageMapperTests
         yield return new TestCaseData(Enumerable.Range(0, 101).ToDictionary(i => $"header-{i}", i => i.ToString()), Body).SetName("One header over max attributes");
         yield return new TestCaseData(new Dictionary<string, string> { ["large"] = new string('x', 1025) }, Array.Empty<byte>()).SetName("Empty body with overflow");
     }
+
+    static IOutgoingTransportOperation Operation(OutgoingMessage message, DispatchProperties? properties = null) =>
+        new UnicastTransportOperation(message, "destination", properties ?? []);
 
     static (Dictionary<string, string> Headers, byte[] Body) ReadOverflow(PubsubMessage message)
     {

@@ -26,7 +26,9 @@ public class GooglePubSubTransport : TransportDefinition
             // Delayed retries only. Delayed sends and saga timeouts throw NotSupportedException.
             supportsDelayedDelivery: true,
             supportsPublishSubscribe: true,
-            supportsTTBR: false)
+            // Enforced by the receiver against each message's own publish time, not natively by Pub/Sub.
+            // See docs/decisions/2026-10-30-time-to-be-received.md.
+            supportsTTBR: true)
     {
         options ??= new GooglePubSubTransportOptions();
         capturedOptions = new GooglePubSubTransportOptions
