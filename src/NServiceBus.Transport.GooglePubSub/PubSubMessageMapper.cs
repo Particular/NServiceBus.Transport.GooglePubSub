@@ -47,9 +47,7 @@ static class PubSubMessageMapper
         Dictionary<string, string>? overflowHeaders = null;
         string? lastAttributeKey = null;
 
-        // TimeToBeReceived is written unconditionally below, so it always needs a slot. The overflow
-        // length attribute is only needed when something actually overflows, so it is freed reactively
-        // instead of always being reserved - see "Write 100 headers as attributes when none overflow" (#46).
+        // The TimeToBeReceived attribute always needs a slot; the overflow-length attribute takes one only when a header overflows.
         var maxHeaderAttributes = MaxAttributes - (timeToBeReceived.HasValue ? 1 : 0);
 
         foreach (var header in message.Headers)

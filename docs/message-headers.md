@@ -15,7 +15,7 @@ NServiceBus sets headers that can exceed these limits:
 
 The first three are set when a message moves to the error queue. If that send failed, the message would return to the queue and fail again indefinitely.
 
-The dispatcher therefore writes only the headers that fit as attributes. A header fits when its name is at most 256 bytes and its value at most 1024 bytes, both in UTF-8, and fewer than 100 attributes are in use. When any header does not fit, the dispatcher also moves the 100th attribute, if there is one, into the body, so that one attribute is free for the overflow length. The transport reserves the name `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength`, and the dispatcher throws for a message with a header of that name.
+The dispatcher therefore writes only the headers that fit as attributes. A header fits when its name is at most 256 bytes and its value at most 1024 bytes, both in UTF-8, and an attribute is still free for it. Headers can use all 100 attributes, or 99 when the message has a `TimeToBeReceived` (see [TimeToBeReceived](#timetobereceived)). When any header does not fit, the dispatcher also moves the last header attribute, if all of them are in use, into the body, so that one attribute is free for the overflow length. The transport reserves the name `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength`, and the dispatcher throws for a message with a header of that name.
 
 When a header does not fit, the dispatcher writes the message as follows:
 
@@ -40,4 +40,4 @@ The dispatcher skips a header whose value is null, because a Pub/Sub attribute c
 
 ## TimeToBeReceived
 
-The dispatcher writes `NServiceBus.Transport.GooglePubSub.TimeToBeReceived`, an attribute reserved for enforcing `TimeToBeReceived`, which Pub/Sub has no native equivalent for. The dispatcher throws for a message with a header of that name, the same as for the overflow-length attribute. The receiver removes it before any header reaches the pipeline. A consumer that reads the subscription without NServiceBus sees this attribute on a message that was sent with `TimeToBeReceived` and should ignore it. See [Enforce TimeToBeReceived against each message's own publish time](decisions/2026-10-30-time-to-be-received.md).
+The dispatcher writes `NServiceBus.Transport.GooglePubSub.TimeToBeReceived`, an attribute reserved for enforcing `TimeToBeReceived`, which Pub/Sub has no native equivalent for. It takes one of the 100 attributes, so headers on such a message can use only 99. The dispatcher throws for a message with a header of that name, the same as for the overflow-length attribute. The receiver removes it before any header reaches the pipeline. A consumer that reads the subscription without NServiceBus sees this attribute on a message that was sent with `TimeToBeReceived` and should ignore it. See [Enforce TimeToBeReceived against each message's own publish time](decisions/2026-10-30-time-to-be-received.md).
