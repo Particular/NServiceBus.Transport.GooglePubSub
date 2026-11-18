@@ -24,9 +24,7 @@ public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportI
             throw new InvalidOperationException("envvar GOOGLE_CLOUD_PROJECT not set");
         }
 
-        // The regional endpoint measurably speeds up topic/subscription provisioning compared to the
-        // global default. See docs/decisions/2026-10-15-shared-service-endpoint.md.
-        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, ServiceEndpoint = "us-central1-pubsub.googleapis.com" });
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId });
 
         return transport;
     }
