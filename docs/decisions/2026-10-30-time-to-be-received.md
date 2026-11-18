@@ -21,9 +21,9 @@ SQS's clock-skew correction has no simple equivalent here. It works by reading t
 The transport reports `SupportsTTBR` and enforces it itself, entirely on the receive side, against each message's own `PublishTime`.
 
 - `PubSubMessageMapper.ToPubsubMessage` reads `operation.Properties.DiscardIfNotReceivedBefore`. When set and less than `TimeSpan.MaxValue`, it writes the duration as the reserved attribute `NServiceBus.Transport.GooglePubSub.TimeToBeReceived`, formatted with `TimeSpan`'s invariant `"c"` format. This applies to both `Send` and `Publish`, since `DispatchProperties` is available on both unicast and multicast operations, and reserves an attribute slot for it the same way it already does for the overflow-length attribute (see [Message headers](../message-headers.md)).
-- `MessageProcessor.Process` removes that attribute from the received attributes before anything else runs. When present, it parses the duration and compares `PublishTime + duration` against `DateTimeOffset.UtcNow`. A message found expired is acknowledged without ever reaching `onMessage` or `onError`, and the discard is logged at `Information` level.
-- A message with no `PublishTime` is never treated as expired. This should not happen for a message Pub/Sub actually delivered, but failing open is cheaper than failing a receive over a missing broker field.
-- No clock-skew correction is applied. `DateTimeOffset.UtcNow` on the receiving machine is compared directly against Pub/Sub's `PublishTime`.
+- `MessageProcessor.Process` removes that attribute from the received attributes before anything else runs. When present, it compares elapsed time since `PublishTime` against the duration: `clock.GetUtcNow() - PublishTime > duration`. Subtracting rather than adding `duration` to `PublishTime` avoids overflowing `DateTimeOffset` for a very large but finite `TimeToBeReceived`, since the dispatcher only rejects a duration of exactly `TimeSpan.MaxValue`. A message found expired is acknowledged without ever reaching `onMessage` or `onError`, and the discard is logged at `Information` level.
+- A message with no `PublishTime`, or whose `TimeToBeReceived` attribute cannot be parsed back into a `TimeSpan`, is never treated as expired. Neither should happen for a message this transport's dispatcher produced, but failing open is cheaper than throwing out of `Process` over a missing or malformed field from a non-NServiceBus publisher, a bug, or a future format change.
+- The clock `MessageProcessor` reads from is an injected `TimeProvider` (`GooglePubSubMessageReceiver` passes `TimeProvider.System`, the same instance `SubscriptionRetentionPolicy` already uses). No clock-skew correction is applied yet - the receiving machine's clock is compared directly against Pub/Sub's `PublishTime` - but this gives a single, already-tested seam to add one later, and lets tests assert the exact expiry boundary with a fixed clock instead of margins against the real one.
 - The transport does not touch the literal `NServiceBus.TimeToBeReceived` header core also sets on the message. It survives like any other header and is what the shared acceptance tests for the error queue and audit queue read back to assert their own copies do **not** inherit expiry (see Consequences).
 
 ## Consequences
@@ -38,12 +38,14 @@ The transport reports `SupportsTTBR` and enforces it itself, entirely on the rec
 
 ### Match SQS's clock-skew correction exactly
 
-Rejected for now: it requires bypassing the batching `PublisherClient` for the lower-level `PublisherServiceApiClient` (or adding a second, otherwise-unneeded call solely to read response metadata), for a correction whose availability over gRPC is unconfirmed. Revisit if real-world clock drift turns out to matter; the fix is isolated to `IsExpired` and does not change the wire format.
+Rejected for now: it requires bypassing the batching `PublisherClient` for the lower-level `PublisherServiceApiClient` (or adding a second, otherwise-unneeded call solely to read response metadata), for a correction whose availability over gRPC is unconfirmed. Revisit if real-world clock drift turns out to matter; the fix is isolated to the `TimeProvider` `MessageProcessor` already takes and does not change the wire format.
 
 ### Enforce expiry at dispatch time instead of receive time
 
 Dropping a message before it is ever published would save the publish call, but core doesn't offer that hook for an arbitrary elapsed-time check outside the dispatcher, and the only trustworthy "already received" signal is the broker's publish time, which by definition only exists after the message is published. Enforcing on receive also means a message sitting unconsumed on a topic with no subscribers is still expired correctly once a subscription does exist.
 
-### Treat a missing `PublishTime` as already expired
+### Treat a missing `PublishTime` or an unparseable `TimeToBeReceived` attribute as already expired
 
-Rejected: Pub/Sub is not documented to omit it on a delivered message, so this would only fail closed on an unobserved edge case, trading a hypothetical, undocumented safety net for making every receive path depend on a field that has never been seen missing.
+Rejected for `PublishTime`: Pub/Sub is not documented to omit it on a delivered message, so this would only fail closed on an unobserved edge case, trading a hypothetical, undocumented safety net for making every receive path depend on a field that has never been seen missing.
+
+Rejected for an unparseable attribute too, for the same reason: this transport's dispatcher never writes one that `TimeSpan.TryParseExact` can't read back. A value it can't parse only comes from a non-NServiceBus publisher sharing the topic or a bug, and failing closed there would discard a message instead of raising a visible error - the wrong trade-off for an input this transport doesn't control.

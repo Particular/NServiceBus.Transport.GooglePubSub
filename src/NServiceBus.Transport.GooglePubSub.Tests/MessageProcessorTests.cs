@@ -307,6 +307,8 @@ public class MessageProcessorTests
         });
     }
 
+    static readonly DateTimeOffset Published = new(2026, 11, 18, 12, 0, 0, TimeSpan.Zero);
+
     [Test]
     public async Task Process_TimeToBeReceivedExpired_DiscardsWithoutProcessing()
     {
@@ -316,9 +318,10 @@ public class MessageProcessorTests
             handlerInvocations++;
             return Task.CompletedTask;
         };
-        var processor = CreateProcessor();
+        var clock = new FixedTimeProvider(Published + TimeSpan.FromMinutes(1) + TimeSpan.FromTicks(1));
+        var processor = CreateProcessor(clock);
         var message = Message();
-        message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow.AddMinutes(-5));
+        message.PublishTime = Timestamp.FromDateTimeOffset(Published);
         message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(1).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
@@ -332,6 +335,30 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public async Task Process_TimeToBeReceivedExactlyAtBoundary_IsNotExpired()
+    {
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+        var clock = new FixedTimeProvider(Published + TimeSpan.FromMinutes(1));
+        var processor = CreateProcessor(clock);
+        var message = Message();
+        message.PublishTime = Timestamp.FromDateTimeOffset(Published);
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(1).ToString("c");
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(1), "Elapsed time equal to TimeToBeReceived has not yet expired.");
+        });
+    }
+
+    [Test]
     public async Task Process_TimeToBeReceivedNotExpired_ProcessesAndStripsAttribute()
     {
         Dictionary<string, string>? receivedHeaders = null;
@@ -340,9 +367,10 @@ public class MessageProcessorTests
             receivedHeaders = context.Headers;
             return Task.CompletedTask;
         };
-        var processor = CreateProcessor();
+        var clock = new FixedTimeProvider(Published);
+        var processor = CreateProcessor(clock);
         var message = Message();
-        message.PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow);
+        message.PublishTime = Timestamp.FromDateTimeOffset(Published);
         message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromMinutes(5).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
@@ -376,7 +404,58 @@ public class MessageProcessorTests
         });
     }
 
-    MessageProcessor CreateProcessor() =>
+    [Test]
+    public async Task Process_TimeToBeReceivedUnparseable_ProcessesNormally()
+    {
+        // A non-NServiceBus publisher, or a future format change, could write a value TimeSpan can't parse.
+        // Failing open matches the behavior for a missing PublishTime, instead of throwing out of Process.
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+        var processor = CreateProcessor();
+        var message = Message();
+        message.PublishTime = Timestamp.FromDateTimeOffset(Published);
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = "not-a-timespan";
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task Process_TimeToBeReceivedVeryLarge_DoesNotOverflow()
+    {
+        // The dispatcher only rejects exactly TimeSpan.MaxValue, so a very large but finite value can
+        // still reach here. Adding it to PublishTime would overflow DateTimeOffset; subtracting avoids that.
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+        var clock = new FixedTimeProvider(Published);
+        var processor = CreateProcessor(clock);
+        var message = Message();
+        message.PublishTime = Timestamp.FromDateTimeOffset(Published);
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromDays(3_000_000).ToString("c");
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(1));
+        });
+    }
+
+    MessageProcessor CreateProcessor(TimeProvider? timeProvider = null) =>
         new(
             "input",
             (context, _) => handler(context),
@@ -386,7 +465,13 @@ public class MessageProcessorTests
                 return Task.FromResult(errorHandlers.Dequeue()(context));
             },
             (_, _, _) => Assert.Fail("Critical error raised"),
-            NullLogger.Instance);
+            NullLogger.Instance,
+            timeProvider: timeProvider);
+
+    sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 
     // Simulates AckDeadlineDelayedRetry, which stores the retry in the transport transaction.
     static Func<ErrorContext, ErrorHandleResult> ScheduleDelayedRetry(TimeSpan delay, string retries, Dictionary<string, string>? retryHeaders = null) => context =>

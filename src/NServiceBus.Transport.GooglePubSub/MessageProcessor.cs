@@ -14,8 +14,11 @@ using NServiceBus.Transport;
 /// <summary>
 /// Runs the NServiceBus pipeline for one received message and decides how the pump completes it.
 /// </summary>
-sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, SubscriptionRetentionPolicy? retentionPolicy = null)
+sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, SubscriptionRetentionPolicy? retentionPolicy = null, TimeProvider? timeProvider = null)
 {
+    readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+
     // In-memory failure counting in an LRU cache, same approach as the SQS and RabbitMQ transports.
     // TODO look at alternatives (delivery_attempt + dead-letter topic) as it's imprecise when scaled out across instances.
     readonly RetryStateTracker retryState = new();
@@ -40,7 +43,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
         var (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
 
         if (receivedHeaders.Remove(PubSubMessageMapper.TimeToBeReceivedAttribute, out var rawTimeToBeReceived)
-            && IsExpired(message, rawTimeToBeReceived))
+            && IsExpired(message, rawTimeToBeReceived, clock))
         {
             TimeToBeReceivedLog.MessageExpired(logger, message.MessageId, rawTimeToBeReceived);
             return ProcessingOutcome.Ack;
@@ -114,14 +117,18 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 
     // Pub/Sub has no native per-message expiry, so this compares the attribute the dispatcher wrote
     // against the message's own broker-assigned publish time. See docs/decisions/2026-10-30-time-to-be-received.md.
-    static bool IsExpired(PubsubMessage message, string rawTimeToBeReceived)
+    static bool IsExpired(PubsubMessage message, string rawTimeToBeReceived, TimeProvider timeProvider)
     {
         if (message.PublishTime is not { } publishTime)
         {
             return false;
         }
 
-        var timeToBeReceived = TimeSpan.ParseExact(rawTimeToBeReceived, "c", CultureInfo.InvariantCulture);
-        return publishTime.ToDateTimeOffset() + timeToBeReceived < DateTimeOffset.UtcNow;
+        if (!TimeSpan.TryParseExact(rawTimeToBeReceived, "c", CultureInfo.InvariantCulture, out var timeToBeReceived))
+        {
+            return false;
+        }
+
+        return timeProvider.GetUtcNow() - publishTime.ToDateTimeOffset() > timeToBeReceived;
     }
 }
