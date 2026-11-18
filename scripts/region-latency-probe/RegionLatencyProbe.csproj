@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Temporary, diagnostic only. Delete this project and its CI step once the region
+       choice for ci.yml's ServiceEndpoint is confirmed. See docs/decisions/2026-10-15-shared-service-endpoint.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Cloud.PubSub.V1" Version="3.39.0" />
+  </ItemGroup>
+</Project>
