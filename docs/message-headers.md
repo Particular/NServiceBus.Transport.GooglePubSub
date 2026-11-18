@@ -26,6 +26,8 @@ When the receiver finds that attribute, it reads the JSON from the start of `Dat
 
 A consumer that reads the subscription without NServiceBus must apply the same rule when the attribute is present.
 
+[Carry headers that exceed Pub/Sub attribute limits in the message body](decisions/2026-10-31-header-overflow.md) records why the transport uses this format.
+
 The overflow JSON adds to the size of the message. Pub/Sub [limits a publish request](https://cloud.google.com/pubsub/quotas) to 10,000,000 bytes. The dispatcher does not check that limit, so a message whose body and overflow headers exceed it fails to publish.
 
 ## Headers with empty values are dropped
