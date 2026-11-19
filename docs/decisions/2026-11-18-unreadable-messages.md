@@ -8,17 +8,7 @@ In this transport only one step runs before `MessageContext` exists and can fail
 
 `MessageProcessor.Process` does not catch that exception. `SubscriptionPump.ProcessMessage` logs it at `Error` and completes the message with an ack deadline of 0. Pub/Sub redelivers the message immediately, and the cycle repeats until subscription retention expires, which is 7 days with the subscription the installer creates. Each cycle logs an error and takes a concurrency slot. [Topology](../topology.md#provisioning-without-installers) tells users not to add a dead-letter topic, so Pub/Sub does not end the cycle either.
 
-Other Particular transports handle the same case as follows. Each detects the failure before calling `OnMessage`.
-
-| Transport | Destination | Message content | When the move fails | When completing the receive fails |
-|---|---|---|---|---|
-| RabbitMQ | Error queue, then ack | Body and properties unchanged | Requeues the message | Logs a warning; the error queue can get a duplicate |
-| Amazon SQS | Error queue, then delete | Body and attributes unchanged | Sets visibility to 0 | Records the message ID and deletes the next delivery without processing it |
-| Azure Service Bus | Native dead-letter queue | Unchanged | Not reviewed | Not reviewed |
-| Azure Storage Queues | Error queue | Unchanged | Not reviewed | Not reviewed |
-| SQL Server | Error queue, in the receive transaction | Unchanged | Rolls back the receive | Not applicable |
-
-None of them adds `NServiceBus.FailedQ` or exception headers, so ServicePulse has no queue to return such a message to.
+RabbitMQ, Amazon SQS, Azure Storage Queues, and SQL Server detect the same case before calling `OnMessage` and move the message to the error queue unchanged. Azure Service Bus moves it to its native dead-letter queue. None of them adds `NServiceBus.FailedQ` or exception headers, so ServicePulse has no queue to return such a message to.
 
 ServiceControl reads the error queue through this transport's receiver; see [Carry headers that exceed Pub/Sub attribute limits](2026-10-31-header-overflow.md). An unchanged copy keeps the attribute the receiver failed to read, so ServiceControl fails to read the copy in the same way.
 
