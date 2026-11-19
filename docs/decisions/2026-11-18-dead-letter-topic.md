@@ -68,3 +68,20 @@ The transport could publish a message it cannot read, or every message core move
 ### Configure the dead-letter topic through the transport
 
 A transport option could create the dead-letter topic and set the policy on the subscriptions the installer creates. Rejected for now because granting roles to Pub/Sub's service account needs IAM permissions that endpoints usually lack, and the installer does not change existing subscriptions, so the option would not apply to most existing deployments.
+
+## Open questions
+
+### Use delivery_attempt as a lower bound for the delayed retry count
+
+This decision keeps delayed retry state in `RetryStateTracker`, so the limits described in [Delay retries by setting the ack deadline](2026-10-15-delayed-retries-ack-deadline.md) remain: an instance without the message's snapshot restarts the delayed retry count, and a message that moves between instances can retry until subscription retention expires.
+
+When the subscription has a dead-letter policy, `delivery_attempt` survives redelivery to another instance. With immediate retries in memory, a delivery attempt after the first one is a delayed retry or a redelivery that was not a failure, such as a nack during a stop, an expiry at the lease renewal cap, or an expiry after a failed acknowledgment. An instance without a snapshot could start the delayed retry count from `delivery_attempt - 1` instead of 0, which bounds the number of delayed retries across instances.
+
+`delivery_attempt` cannot replace the snapshot:
+
+- It is 0 on subscriptions without a dead-letter policy, which includes every subscription the installer creates.
+- Google describes it as approximate and best effort, and it can reset to zero.
+- Redeliveries that were not failures count, so a message can get fewer delayed retries than configured.
+- Core reads the count from the `NServiceBus.Retries` header and checks `NServiceBus.Retries.Timestamp`. The transport would have to write `NServiceBus.Retries` from `delivery_attempt` and has no source for the timestamp without the snapshot.
+
+Before deciding, measure against Google Cloud whether a delayed retry, which lets a non-zero ack deadline expire, increments `delivery_attempt` by exactly one, and how the value behaves when several instances receive the same message.
