@@ -2,7 +2,8 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
 using System.Collections.Concurrent;
-using System.Reflection;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
@@ -145,71 +146,70 @@ public class DispatcherTests
     [Test]
     public async Task EnsureTopicExists_TopicMissing_CreatesIt()
     {
-        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
-        admin.MissingTopicIds["topic-a"] = true;
+        var invoker = new RecordingCallInvoker { TopicExists = false };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
 
         await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
 
-        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic" }));
     }
 
     [Test]
     public async Task EnsureTopicExists_TopicExists_DoesNotCreateIt()
     {
-        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
 
         await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
 
-        Assert.That(admin.CreateAttempts, Is.Empty);
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic" }));
     }
 
     [Test]
     public async Task EnsureTopicExists_TopicCreatedConcurrently_SwallowsAlreadyExists()
     {
-        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
-        admin.CreatedConcurrentlyTopicIds["topic-a"] = true;
+        var invoker = new RecordingCallInvoker { TopicExists = false, CreatedConcurrently = true };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
 
         await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
 
-        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic" }));
     }
 
     [Test]
-    public async Task EnsureTopicExists_CalledTwiceForSameTopic_CreatesOnlyOnce()
+    public async Task EnsureTopicExists_CalledTwiceForSameTopic_ChecksOnlyOnce()
     {
-        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
-        admin.MissingTopicIds["topic-a"] = true;
+        var invoker = new RecordingCallInvoker { TopicExists = false };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
 
         await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
         await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
 
-        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic" }));
     }
 
     [Test]
     public async Task EnsureTopicExists_CreationFails_DoesNotCacheFailure()
     {
-        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
-        admin.MissingTopicIds["topic-a"] = true;
-        admin.FailuresBeforeSuccess = 1;
+        var invoker = new RecordingCallInvoker { TopicExists = false, CreateFailures = 1 };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
 
         var exception = await Assert.ThrowsAsync<RpcException>(async () => await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false)).ConfigureAwait(false);
         await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
 
         Assert.Multiple(() =>
         {
-            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.Unavailable));
-            Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a", "topic-a" }));
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.Internal));
+            Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic", "GetTopic", "CreateTopic" }));
         });
     }
 
     [Test]
     public async Task EnsureTopicExists_FirstCallerCanceled_NextCallerCreatesTopic()
     {
-        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
-        admin.MissingTopicIds["topic-a"] = true;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        admin.CreateGate = release.Task;
+        var invoker = new RecordingCallInvoker { TopicExists = false, CreateGate = release.Task };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
         using var cancellation = new CancellationTokenSource();
 
         var first = dispatcher.GetPublisher("topic-a").EnsureTopicExists(cancellation.Token).AsTask();
@@ -221,7 +221,39 @@ public class DispatcherTests
         release.SetResult();
         await second.ConfigureAwait(false);
 
-        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a", "topic-a" }));
+        Assert.That(invoker.Calls.Count(call => call == "CreateTopic"), Is.EqualTo(2));
+    }
+
+    [TestCase(true, false, true)]
+    [TestCase(false, false, false)]
+    [TestCase(true, true, false)]
+    [TestCase(false, true, false)]
+    public async Task Publish_ChecksTopicOnlyWithInstallersAndWithoutThrowOnMissingTopic(bool setupInfrastructure, bool throwOnMissingTopic, bool expectCheck)
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure, throwOnMissingTopic);
+
+        await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(invoker.Calls, expectCheck ? Has.Member("GetTopic") : Has.No.Member("GetTopic"));
+            Assert.That(invoker.Calls, Has.No.Member("CreateTopic"));
+            Assert.That(invoker.Calls, Has.Member("Publish"));
+        });
+    }
+
+    [Test]
+    public async Task Publish_WithInstallers_CreatesMissingTopicBeforePublishing()
+    {
+        var invoker = new RecordingCallInvoker { TopicExists = false };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic", "Publish" }));
     }
 
     [Test]
@@ -245,6 +277,84 @@ public class DispatcherTests
         await dispatcher.ShutdownAsync().ConfigureAwait(false);
     }
 
+    static TransportOperations PublishOperation() =>
+        new(new TransportOperation(new OutgoingMessage("message-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent))));
+
+    static GooglePubSubMessageDispatcher CreateDispatcherWithCallInvoker(CallInvoker invoker, bool setupInfrastructure = true, bool throwOnMissingTopic = false)
+    {
+        var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions { ThrowOnMissingTopicWhenPublishing = throwOnMissingTopic }, "project");
+        var services = new ServiceCollection();
+        services.AddSingleton(invoker);
+        var topology = new PubSubEventTopology();
+        topology.PublishTo<SomeEvent>("topic-a");
+        return new GooglePubSubMessageDispatcher(settings, topology, new PubSubClientFactory(settings, services.BuildServiceProvider()), setupInfrastructure, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+    }
+
+    // Answers the administration and publish calls the dispatcher makes, and records their method names in order.
+    sealed class RecordingCallInvoker : CallInvoker
+    {
+        public bool TopicExists { get; set; } = true;
+
+        // GetTopic reports the topic missing, then CreateTopic reports AlreadyExists, as when another creator wins the race.
+        public bool CreatedConcurrently { get; set; }
+
+        // Internal, because the client library retries CreateTopic on Unavailable.
+        public int CreateFailures { get; set; }
+
+        public Task CreateGate { get; set; } = Task.CompletedTask;
+
+        public ConcurrentQueue<string> Calls { get; } = new();
+
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request)
+        {
+            Calls.Enqueue(method.Name);
+            return new AsyncUnaryCall<TResponse>(Respond<TResponse>(request!, options.CancellationToken), Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => [], () => { });
+        }
+
+        async Task<TResponse> Respond<TResponse>(object request, CancellationToken cancellationToken) =>
+            (TResponse)await Respond(request, cancellationToken).ConfigureAwait(false);
+
+        async Task<object> Respond(object request, CancellationToken cancellationToken)
+        {
+            switch (request)
+            {
+                case GetTopicRequest get:
+                    return TopicExists ? new Topic { Name = get.Topic } : throw new RpcException(new Status(StatusCode.NotFound, "missing"));
+                case Topic create:
+                    await CreateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    if (CreateFailures > 0)
+                    {
+                        CreateFailures--;
+                        throw new RpcException(new Status(StatusCode.Internal, "failed"));
+                    }
+
+                    if (CreatedConcurrently || TopicExists)
+                    {
+                        throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
+                    }
+
+                    TopicExists = true;
+                    return create;
+                case PublishRequest publish:
+                    return new PublishResponse { MessageIds = { publish.Messages.Select((_, index) => index.ToString(CultureInfo.InvariantCulture)) } };
+                default:
+                    throw new NotSupportedException(request.GetType().Name);
+            }
+        }
+
+        public override TResponse BlockingUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            throw new NotSupportedException();
+
+        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            throw new NotSupportedException();
+
+        public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+            throw new NotSupportedException();
+
+        public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+            throw new NotSupportedException();
+    }
+
     sealed class FailOnceServiceProvider(IServiceProvider inner, Type failingType) : IServiceProvider
     {
         int failed;
@@ -257,63 +367,6 @@ public class DispatcherTests
             }
 
             return inner.GetService(serviceType);
-        }
-    }
-
-    static async Task<(GooglePubSubMessageDispatcher Dispatcher, FakePublisherAdminClient Admin)> CreateDispatcherWithFakeAdmin(CancellationToken cancellationToken)
-    {
-        var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
-        var factory = new PubSubClientFactory(settings, null);
-        var admin = new FakePublisherAdminClient();
-
-        // The factory has no seam for the admin client; seed its cache instead, as GooglePubSubMessageReceiverTests does.
-        typeof(PubSubClientFactory).GetField("publisherAdmin", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(factory, Task.FromResult<PublisherServiceApiClient>(admin));
-
-        var dispatcher = new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), factory, setupInfrastructure: true, NullLogger<GooglePubSubMessageDispatcher>.Instance);
-        return (dispatcher, admin);
-    }
-
-    sealed class FakePublisherAdminClient : PublisherServiceApiClient
-    {
-        public ConcurrentDictionary<string, bool> MissingTopicIds { get; } = new();
-
-        // Reported missing by GetTopic, then AlreadyExists by CreateTopic, as when another creator wins the race.
-        public ConcurrentDictionary<string, bool> CreatedConcurrentlyTopicIds { get; } = new();
-
-        public ConcurrentQueue<string> CreateAttempts { get; } = new();
-
-        public int FailuresBeforeSuccess { get; set; }
-
-        public Task CreateGate { get; set; } = Task.CompletedTask;
-
-        public override Task<Topic> GetTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
-        {
-            if (MissingTopicIds.ContainsKey(topic.TopicId) || CreatedConcurrentlyTopicIds.ContainsKey(topic.TopicId))
-            {
-                throw new RpcException(new Status(StatusCode.NotFound, "missing"));
-            }
-
-            return Task.FromResult(new Topic { TopicName = topic });
-        }
-
-        public override async Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
-        {
-            CreateAttempts.Enqueue(name.TopicId);
-            await CreateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            if (FailuresBeforeSuccess > 0)
-            {
-                FailuresBeforeSuccess--;
-                throw new RpcException(new Status(StatusCode.Unavailable, "transient"));
-            }
-
-            if (!MissingTopicIds.TryRemove(name.TopicId, out _))
-            {
-                throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
-            }
-
-            return new Topic { TopicName = name };
         }
     }
 
