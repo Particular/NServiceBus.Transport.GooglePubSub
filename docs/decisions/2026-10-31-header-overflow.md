@@ -65,7 +65,32 @@ Implemented in [pull request #41](https://github.com/Particular/NServiceBus.Tran
 
 ### Shorten known headers to fit, as the Azure Service Bus transport does
 
-The Azure Service Bus transport shortens fault headers to about 30 KB. At Pub/Sub's 1,024 bytes, the start of the stack trace repeats the exception type and message, and a message longer than about 1 KB leaves no frames. ServiceControl then puts the failure in the `No stacktrace` group. It is not known how ServiceControl's frame parser handles a frame cut in the middle. A frame with a file path and line number takes about 100 to 250 bytes, so only a few fit, and the innermost frames are usually framework code rather than the handler. Shortening also does not cover `EnclosedMessageTypes`, `baggage`, or long `Data.*` names, which cannot be shortened without breaking their readers. It would also cut a value that a user lengthened in ServicePulse without telling them. Rejected.
+The Azure Service Bus transport shortens fault headers to about 30 KB. At Pub/Sub's 1,024 bytes, little of a stack trace remains. Four failures, moved to the error queue through NServiceBus core and Pub/Sub, show what a cut at the last line boundary within 1,024 bytes keeps:
+
+| Failure | Stack trace | Frames kept | Application frames kept | ServiceControl group of the cut trace |
+|---|---|---|---|---|
+| Handler throws directly | 3,615 bytes | 4 of 16 | The handler | Same as for the full trace |
+| HTTP call refused | 5,977 bytes | 4 of 29 | None | Same as for the full trace |
+| JSON deserialization fails | 6,597 bytes | 6 of 35 | None | Same as for the full trace |
+| Validation fails with a long message | 5,207 bytes | 0 of 16 | None | `No stacktrace` |
+
+The measurements are from Windows, a Debug build, .NET 10, and NServiceBus 10.2.9. Linux traces are slightly smaller, but each still exceeds the limit several times.
+
+`Exception.ToString()` writes the inner exception and its frames first. The application frames follow `--- End of inner exception stack trace ---`, 2 to 3 KB into these traces. ServiceControl groups by the first frame, so a cut keeps the start and removes the end. When library code throws, the cut therefore removes every application frame. Those frames show which code failed: every refused HTTP call, from any handler, has the same first frame. A message longer than about 1 KB leaves no frames, and ServiceControl then puts the failure in the `No stacktrace` group. A cut inside a frame can change its line number, for example from `:line 59` to `:line 5`, and ServiceControl reads the result as a valid frame. Shortening also does not cover `EnclosedMessageTypes`, `baggage`, or long `Data.*` names, which cannot be shortened without breaking their readers. It would also cut a value that a user lengthened in ServicePulse without telling them. Rejected.
+
+### Shorten the stack trace only when it is the only header that does not fit
+
+When `NServiceBus.ExceptionInfo.StackTrace` is the only header that does not fit, the dispatcher could cut it to 1,024 bytes. The failed message would then be a plain Pub/Sub message. Messages with other headers that do not fit would still use overflow, so the receiver and the format would not change.
+
+A cut at the start loses the frames shown in the previous alternative. This rule would cut three of the four measured traces. In the long-message failure, `NServiceBus.ExceptionInfo.Message` is 1,667 bytes and also overflows, so that trace would travel complete. An exception message just under 1,024 bytes fits as its own attribute but leaves no room for frames in the cut trace.
+
+Keeping selected frames instead of the start does not fit either. Keeping the exception lines, ServiceControl's first frame, the application frames, and a marker for each run of omitted frames took 525 to 2,116 bytes, over the limit in three of the four failures. One application frame with its source file path takes about 290 bytes. The exception messages in the stack trace have no length limit, and inner exception messages appear only in this header, so overflow would still be needed. The transport also cannot tell application frames from library frames. Treating `System.*`, `Microsoft.*`, and `NServiceBus.*` frames as library frames dropped every frame of the handlers that produced these measurements, because they are in `NServiceBus.AcceptanceTests`. No namespace list is complete: Npgsql, Polly, or the Google Cloud SDKs would count as application code. File paths do not help, because NServiceBus frames and application code built on CI both have `/_/` paths.
+
+Whether ServicePulse shows the full trace would depend on whether another header also overflowed, so two failures from the same bug could show different traces. The loss is permanent: ServiceControl stores the cut trace, sends it in `MessageFailed` integration events, and locks it in edit and retry.
+
+The benefit is small. ServiceControl, ServicePulse, and the Messaging Bridge read headers through the receiver, so overflow is invisible to them. Readers of raw Pub/Sub messages must still handle overflow for other headers. Documenting the format, the follow-up work under Consequences, helps them without losing data.
+
+The endpoint owner knows which code is theirs. Core's `Recoverability().Failed(f => f.HeaderCustomization(...))` lets them rewrite `NServiceBus.ExceptionInfo.StackTrace` on any transport, and a trace that then fits travels as an attribute. Rejected.
 
 ### Carry all headers in the body, as the Amazon SQS transport does by default
 
