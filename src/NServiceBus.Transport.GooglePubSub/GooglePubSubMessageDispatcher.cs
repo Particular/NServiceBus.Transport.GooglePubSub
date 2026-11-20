@@ -2,7 +2,6 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -121,21 +120,17 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         }
     }
 
-    // Checked and created at most once per topic; a failure is not cached, so a later publish retries it.
-    internal async Task EnsureEventTopicExists(string topicId, CancellationToken cancellationToken = default)
-    {
-        var lazy = provisionedEventTopics.GetOrAdd(topicId, id => new Lazy<Task>(() => CreateEventTopicIfMissing(id, cancellationToken)));
+    // Checked and created at most once per topic; a failed creation is replaced on the next call, so a later publish retries it.
+    // The shared creation ignores caller cancellation. Each caller can still cancel its own wait.
+    internal Task EnsureEventTopicExists(string topicId, CancellationToken cancellationToken = default) =>
+        provisionedEventTopics.AddOrUpdate(
+            topicId,
+            NewEventTopicCreation,
+            (id, existing) => existing.IsValueCreated && (existing.Value.IsFaulted || existing.Value.IsCanceled) ? NewEventTopicCreation(id) : existing)
+            .Value
+            .WaitAsync(cancellationToken);
 
-        try
-        {
-            await lazy.Value.ConfigureAwait(false);
-        }
-        catch
-        {
-            provisionedEventTopics.TryRemove(new KeyValuePair<string, Lazy<Task>>(topicId, lazy));
-            throw;
-        }
-    }
+    Lazy<Task> NewEventTopicCreation(string topicId) => new(() => CreateEventTopicIfMissing(topicId, CancellationToken.None));
 
     async Task CreateEventTopicIfMissing(string topicId, CancellationToken cancellationToken)
     {

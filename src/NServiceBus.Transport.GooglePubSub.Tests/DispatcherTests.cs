@@ -201,6 +201,27 @@ public class DispatcherTests
         });
     }
 
+    [Test]
+    public async Task EnsureEventTopicExists_FirstCallerCanceled_OtherCallerCompletes()
+    {
+        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        admin.MissingTopicIds["topic-a"] = true;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        admin.CreateGate = release.Task;
+        using var cancellation = new CancellationTokenSource();
+
+        var first = dispatcher.EnsureEventTopicExists("topic-a", cancellation.Token);
+        var second = dispatcher.EnsureEventTopicExists("topic-a");
+        await cancellation.CancelAsync().ConfigureAwait(false);
+
+        Assert.That(async () => await first.ConfigureAwait(false), Throws.InstanceOf<OperationCanceledException>());
+
+        release.SetResult();
+        await second.ConfigureAwait(false);
+
+        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+    }
+
     static async Task<(GooglePubSubMessageDispatcher Dispatcher, FakePublisherAdminClient Admin)> CreateDispatcherWithFakeAdmin(CancellationToken cancellationToken)
     {
         var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
@@ -226,6 +247,8 @@ public class DispatcherTests
 
         public int FailuresBeforeSuccess { get; set; }
 
+        public Task CreateGate { get; set; } = Task.CompletedTask;
+
         public override Task<Topic> GetTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
         {
             if (MissingTopicIds.ContainsKey(topic.TopicId) || CreatedConcurrentlyTopicIds.ContainsKey(topic.TopicId))
@@ -236,9 +259,10 @@ public class DispatcherTests
             return Task.FromResult(new Topic { TopicName = topic });
         }
 
-        public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
+        public override async Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
         {
             CreateAttempts.Enqueue(name.TopicId);
+            await CreateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             if (FailuresBeforeSuccess > 0)
             {
@@ -251,7 +275,7 @@ public class DispatcherTests
                 throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
             }
 
-            return Task.FromResult(new Topic { TopicName = name });
+            return new Topic { TopicName = name };
         }
     }
 
