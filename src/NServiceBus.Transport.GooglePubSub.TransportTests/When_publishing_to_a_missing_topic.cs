@@ -2,6 +2,7 @@ namespace NServiceBus.TransportTests;
 
 using System.Threading.Tasks;
 using Google.Cloud.PubSub.V1;
+using Grpc.Core;
 using NUnit.Framework;
 using Transport;
 
@@ -27,14 +28,19 @@ public class When_publishing_to_a_missing_topic : GooglePubSubTransportTest
             (_, _) => Task.FromResult(ErrorHandleResult.Handled),
             TransportTransactionMode.ReceiveOnly);
 
-        // Nobody has subscribed yet, so the topic does not exist. This must not throw.
+        var admin = await PublisherServiceApiClient.CreateAsync(TestTimeoutCancellationToken);
+        var topicName = TopicName.FromProjectTopic(ConfigureGooglePubSubTransportInfrastructure.ProjectId, $"{InputQueueName}-event");
+
+        // Topic names repeat across runs with the same PUBSUB_TEST_PREFIX, so an earlier run can leave the topic behind.
+        Assert.That(
+            async () => await admin.GetTopicAsync(topicName, TestTimeoutCancellationToken),
+            Throws.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound),
+            $"Topic '{topicName.TopicId}' already exists, so this test cannot show that publishing creates it. Remove it with scripts/Remove-PubSubResources.ps1 or use a different PUBSUB_TEST_PREFIX.");
+
         await PublishEvent();
 
-        // Confirmed directly, and before SubscribeToEvent runs, so a later subscribe cannot also explain it:
-        // the publish above created the topic itself.
-        var admin = await PublisherServiceApiClient.CreateAsync();
-        var topicName = TopicName.FromProjectTopic(ConfigureGooglePubSubTransportInfrastructure.ProjectId, $"{InputQueueName}-event");
-        Assert.DoesNotThrowAsync(() => admin.GetTopicAsync(topicName, TestTimeoutCancellationToken));
+        // Checked before SubscribeToEvent runs, because subscribing also creates the topic.
+        await admin.GetTopicAsync(topicName, TestTimeoutCancellationToken);
 
         await SubscribeToEvent();
         await PublishEvent();
