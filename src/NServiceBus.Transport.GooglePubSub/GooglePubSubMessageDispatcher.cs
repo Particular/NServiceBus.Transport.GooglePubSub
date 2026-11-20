@@ -140,7 +140,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     async Task CreateEventTopicIfMissing(string topicId, CancellationToken cancellationToken)
     {
         var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
-        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
+        await PubSubInstaller.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
     }
 
     Task<PublisherClient> GetOrCreatePublisher(string destination, CancellationToken cancellationToken) =>

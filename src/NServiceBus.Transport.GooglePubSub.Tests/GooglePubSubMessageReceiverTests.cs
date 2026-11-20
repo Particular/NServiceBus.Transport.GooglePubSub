@@ -238,6 +238,26 @@ public class GooglePubSubMessageReceiverTests
     }
 
     [Test]
+    public async Task Subscribe_with_installers_to_existing_topic_does_not_create_it([Values] bool whileRunning)
+    {
+        var receiver = await Receiver.Initialize(setupInfrastructure: true).ConfigureAwait(false);
+        receiver.Client.MissingSubscriptionIds[EventSubscription] = true;
+
+        var failure = await receiver.SubscribeAndStart(whileRunning).ConfigureAwait(false);
+        var handler = await receiver.HoldHandler(EventSubscription, "e1").ConfigureAwait(false);
+        handler.Release();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure, Is.Null);
+            Assert.That(receiver.Publisher.CreateAttempts, Is.Zero);
+            Assert.That(receiver.Client.CreatedSubscriptionIds, Is.EqualTo(new[] { EventSubscription }));
+            Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task Subscribe_without_installers_creates_missing_subscription([Values] bool whileRunning)
     {
         var receiver = await Receiver.Initialize().ConfigureAwait(false);
@@ -507,6 +527,18 @@ public class GooglePubSubMessageReceiverTests
         public int CreateAttempts => createAttempts;
 
         int createAttempts;
+
+        public override Task<Topic> GetTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (subscriber.MissingTopicIds.ContainsKey(topic.TopicId))
+            {
+                throw new RpcException(new Status(StatusCode.NotFound, "missing"));
+            }
+
+            return Task.FromResult(new Topic { TopicName = topic });
+        }
 
         public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
         {

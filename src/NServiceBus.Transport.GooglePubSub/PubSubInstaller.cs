@@ -13,6 +13,26 @@ using Grpc.Core;
 /// </summary>
 static class PubSubInstaller
 {
+    /// <summary>
+    /// Reads the topic and creates it only when Pub/Sub reports that it does not exist, so an identity
+    /// without <c>pubsub.topics.create</c> can use a topic that deployment created.
+    /// </summary>
+    public static async Task EnsureTopicExists(PublisherServiceApiClient admin, string projectId, string topicId, CancellationToken cancellationToken = default)
+    {
+        PubSubResourceName.Validate(topicId);
+
+        try
+        {
+            await admin.GetTopicAsync(TopicName.FromProjectTopic(projectId, topicId), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        {
+        }
+
+        await CreateTopicIfMissing(admin, projectId, topicId, cancellationToken).ConfigureAwait(false);
+    }
+
     public static async Task CreateTopicIfMissing(PublisherServiceApiClient admin, string projectId, string topicId, CancellationToken cancellationToken = default)
     {
         PubSubResourceName.Validate(topicId);

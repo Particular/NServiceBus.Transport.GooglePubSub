@@ -152,10 +152,20 @@ public class DispatcherTests
     }
 
     [Test]
-    public async Task EnsureEventTopicExists_TopicAlreadyExists_SwallowsAlreadyExists()
+    public async Task EnsureEventTopicExists_TopicExists_DoesNotCreateIt()
     {
         var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
-        // Not in MissingTopicIds, so the fake reports AlreadyExists, as a real topic would.
+
+        await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
+
+        Assert.That(admin.CreateAttempts, Is.Empty);
+    }
+
+    [Test]
+    public async Task EnsureEventTopicExists_TopicCreatedConcurrently_SwallowsAlreadyExists()
+    {
+        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        admin.CreatedConcurrentlyTopicIds["topic-a"] = true;
 
         await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
 
@@ -209,9 +219,22 @@ public class DispatcherTests
     {
         public ConcurrentDictionary<string, bool> MissingTopicIds { get; } = new();
 
+        // Reported missing by GetTopic, then AlreadyExists by CreateTopic, as when another creator wins the race.
+        public ConcurrentDictionary<string, bool> CreatedConcurrentlyTopicIds { get; } = new();
+
         public ConcurrentQueue<string> CreateAttempts { get; } = new();
 
         public int FailuresBeforeSuccess { get; set; }
+
+        public override Task<Topic> GetTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
+        {
+            if (MissingTopicIds.ContainsKey(topic.TopicId) || CreatedConcurrentlyTopicIds.ContainsKey(topic.TopicId))
+            {
+                throw new RpcException(new Status(StatusCode.NotFound, "missing"));
+            }
+
+            return Task.FromResult(new Topic { TopicName = topic });
+        }
 
         public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
         {
