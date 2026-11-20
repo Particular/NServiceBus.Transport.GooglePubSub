@@ -58,8 +58,11 @@ public sealed class GooglePubSubTransportOptions
     public TimeSpan? PublishDelay { get; set; }
 
     /// <summary>
-    /// Rethrows the underlying exception when an event destination does not exist.
-    /// The default logs a warning and skips the publish. Sending to a missing queue always throws.
+    /// Rethrows the underlying exception when an event destination does not exist, and stops the
+    /// dispatcher from creating a missing event topic when installers are enabled. When this is off,
+    /// a publish with installers enabled creates a missing topic and throws if the topic is still
+    /// missing; without installers, it logs a warning and skips the publish. Sending to a missing
+    /// queue always throws.
     /// </summary>
     public bool ThrowOnMissingTopicWhenPublishing { get; set; }
 

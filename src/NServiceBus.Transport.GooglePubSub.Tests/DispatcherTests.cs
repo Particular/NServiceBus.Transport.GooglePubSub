@@ -244,6 +244,29 @@ public class DispatcherTests
         });
     }
 
+    [TestCase(true, false, true)]
+    [TestCase(false, false, false)]
+    [TestCase(true, true, true)]
+    [TestCase(false, true, true)]
+    public async Task Publish_TopicNotFound_ThrowsUnlessSkippingIsAllowed(bool setupInfrastructure, bool throwOnMissingTopic, bool expectThrow)
+    {
+        var invoker = new RecordingCallInvoker { PublishNotFound = true };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure, throwOnMissingTopic);
+
+        var dispatch = async () => await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+
+        if (expectThrow)
+        {
+            Assert.That(dispatch, Throws.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
+        }
+        else
+        {
+            Assert.That(dispatch, Throws.Nothing);
+        }
+
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+    }
+
     [Test]
     public async Task Publish_WithInstallers_CreatesMissingTopicBeforePublishing()
     {
@@ -303,6 +326,8 @@ public class DispatcherTests
 
         public Task CreateGate { get; set; } = Task.CompletedTask;
 
+        public bool PublishNotFound { get; set; }
+
         public ConcurrentQueue<string> Calls { get; } = new();
 
         public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request)
@@ -335,6 +360,8 @@ public class DispatcherTests
 
                     TopicExists = true;
                     return create;
+                case PublishRequest when PublishNotFound:
+                    throw new RpcException(new Status(StatusCode.NotFound, "missing"));
                 case PublishRequest publish:
                     return new PublishResponse { MessageIds = { publish.Messages.Select((_, index) => index.ToString(CultureInfo.InvariantCulture)) } };
                 default:

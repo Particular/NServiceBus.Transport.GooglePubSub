@@ -101,19 +101,13 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         var publisher = await destinationPublisher.GetClient(cancellationToken).ConfigureAwait(false);
 
+        // With installers enabled, a topic still missing here is an error, so the publish throws and recoverability retries it.
         try
         {
             await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
         }
-        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound && !setupInfrastructure && !settings.ThrowOnMissingTopicWhenPublishing)
         {
-            // Reachable when installers are disabled, ThrowOnMissingTopicWhenPublishing is true,
-            // or when the topic still looks missing right after creation.
-            if (settings.ThrowOnMissingTopicWhenPublishing)
-            {
-                throw;
-            }
-
             LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
         }
     }
