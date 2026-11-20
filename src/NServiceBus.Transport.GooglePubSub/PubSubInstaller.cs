@@ -15,25 +15,26 @@ static class PubSubInstaller
 {
     /// <summary>
     /// Reads the topic and creates it only when Pub/Sub reports that it does not exist, so an identity
-    /// without <c>pubsub.topics.create</c> can use a topic that deployment created.
+    /// without <c>pubsub.topics.create</c> can use a topic that deployment created. Returns whether this call created it.
     /// </summary>
-    public static async Task EnsureTopicExists(PublisherServiceApiClient admin, string projectId, string topicId, CancellationToken cancellationToken = default)
+    public static async Task<bool> EnsureTopicExists(PublisherServiceApiClient admin, string projectId, string topicId, CancellationToken cancellationToken = default)
     {
         PubSubResourceName.Validate(topicId);
 
         try
         {
             await admin.GetTopicAsync(TopicName.FromProjectTopic(projectId, topicId), cancellationToken).ConfigureAwait(false);
-            return;
+            return false;
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
         }
 
-        await CreateTopicIfMissing(admin, projectId, topicId, cancellationToken).ConfigureAwait(false);
+        return await CreateTopicIfMissing(admin, projectId, topicId, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task CreateTopicIfMissing(PublisherServiceApiClient admin, string projectId, string topicId, CancellationToken cancellationToken = default)
+    /// <summary>Returns whether this call created the topic.</summary>
+    public static async Task<bool> CreateTopicIfMissing(PublisherServiceApiClient admin, string projectId, string topicId, CancellationToken cancellationToken = default)
     {
         PubSubResourceName.Validate(topicId);
 
@@ -42,9 +43,11 @@ static class PubSubInstaller
         try
         {
             await admin.CreateTopicAsync(topicName, cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
         {
+            return false;
         }
     }
 
