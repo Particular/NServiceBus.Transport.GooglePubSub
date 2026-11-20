@@ -1,50 +1,49 @@
 # Create a missing event topic before the first publish to it
 
+Implemented in [#58](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/58).
+
 ## Context
 
-Installers cannot enumerate the event types an endpoint publishes, so they cannot provision event topics the way they provision queues; see [What the installer creates](../topology.md#what-the-installer-creates). Without the topic, a publish has nowhere to land: the simplest design logs a warning and skips the publish (or throws, with `ThrowOnMissingTopicWhenPublishing`), and leaves the topic to come into existence only when some subscriber's installer creates it while subscribing; see [Events](../topology.md#events). That design repeats the same `NotFound` round trip and, with the setting off, the same warning, on every publish until a subscriber happens to subscribe.
+Core's [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#event-topics) gives a transport no list of the event types an endpoint publishes. The publisher owns an event topic, but a subscriber usually creates it, because core passes event types to `SubscribeAll` and not to `Initialize`. Without a `PublishTo` mapping, a publisher learns an event type only when its dispatcher receives a `MulticastTransportOperation`, so it can publish before any subscriber has created the topic.
 
-The Azure Service Bus transport hit the identical gap - its installers cannot enumerate published events either - and fixed it across two PRs that tried different approaches:
+Installers do not create event topics; see [What the installer creates](../topology.md#what-the-installer-creates). A subscriber with installers enabled creates the topic when it subscribes. Until then, every publish fails with `NotFound`, and the dispatcher logs a warning and skips it, or throws when `ThrowOnMissingTopicWhenPublishing` is set. A subscriber with installers disabled cannot create the topic, so its `SubscribeAll` throws until something else does; see [Events](../topology.md#events).
 
-- [#1555](https://github.com/Particular/NServiceBus.Transport.AzureServiceBus/pull/1555), closed without merging: publish first, and on a missing-destination failure, create the topic and retry delivery on the same call. This needed a shared creation task per topic, bounded retry attempts, and a recovery time budget, because a connection that had already seen a 404 could keep reporting the topic missing for several seconds after it started existing. Live checks measured about 11-12 seconds to recover.
-- [#1561](https://github.com/Particular/NServiceBus.Transport.AzureServiceBus/pull/1561), merged: check each topic once before ever publishing to it, create it if missing, then publish. One delivery attempt; a `NotFound` right after setup goes to the caller the same as any other dispatch failure, same as [core's message-dispatchers contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-dispatchers.md#multicast-operations) already allows. Measured about 2 seconds.
-
-#1561 won on both latency and simplicity: checking first means a publish is never attempted on a connection that has already cached a stale failure for that topic, and there is no retry/recovery state machine to build or reason about.
-
-Pub/Sub's publish RPC has no equivalent to an AMQP link's per-connection cached failure: each `Publish` call is a stateless request naming the topic, not an attach to a stale link. Even though the specific 11-12-second cost #1555 paid does not apply here, the simplicity argument transfers regardless: the dispatcher already builds one `PublisherClient` per destination and keeps it, and the receive side already checks before creating (`topology.md`: "The transport reads the subscription first and creates it only when Pub/Sub reports that it does not exist"). A retry-after-failure design would be the first of its kind in this transport; a check-before-use one would not.
-
-Reading first also limits the permissions publishing needs. Pub/Sub can check `pubsub.topics.create` before it reports `AlreadyExists`, as it does for subscriptions. A publisher that always called `CreateTopic` would then need that permission even for a topic deployment already created. An endpoint that receives nothing, such as a send-only endpoint, creates no queues and does not otherwise need it. Reading first means such a publisher needs only `pubsub.topics.get` for an existing topic, and `pubsub.topics.create` only for a topic that is missing. Subscribing with installers enabled reads the event topic first for the same reason, so publishing and subscribing need the same topic permissions; see [Provisioning without installers](../topology.md#provisioning-without-installers).
-
-Creating the topic does not guarantee a published event is ever delivered. [Topology](../topology.md) already states this for every publish: "When a topic has no subscriptions, Pub/Sub accepts the publish and discards the message, without returning an error." A topic the publisher creates starts with none.
+Creating the topic does not deliver events published before a subscription exists. Pub/Sub discards a message published to a topic without subscriptions.
 
 ## Decision
 
-`GooglePubSubMessageDispatcher.Publish` ensures its topic exists before the first publish to it, when installers are enabled and `ThrowOnMissingTopicWhenPublishing` is off.
+With installers enabled and `ThrowOnMissingTopicWhenPublishing` off, the dispatcher makes sure each event topic exists before the first publish to it.
 
-- `DestinationPublisher`, the dispatcher's object for each destination, checks and creates the topic until one attempt succeeds, then records that the topic exists for the dispatcher's lifetime. It calls `PubSubInstaller.EnsureTopicExists`, which subscribing also uses. That method reads the topic with `GetTopic` and creates it only when Pub/Sub reports `NotFound`, ignoring `AlreadyExists` from a concurrent creator. The dispatcher logs at `Information` level when it creates a topic.
-- Concurrent publishes to the same topic wait on a per-destination gate, so one check runs at a time. Each caller runs the check with its own cancellation token. A failed or canceled check records nothing, so the next caller runs it again. The Azure Service Bus transport's `DestinationSender` works the same way.
-- This applies only to `Publish` (multicast), not `Send` (unicast). A missing destination for `Send` means its endpoint's installer never ran; creating that topic without its subscription would silently lose messages instead of surfacing the problem, since [sending to a queue whose topic does not exist throws](../topology.md#queues).
-- The dispatcher needs to know whether installers are enabled: `GooglePubSubTransportInfrastructure` passes `HostSettings.SetupInfrastructure` into its constructor.
-- The `NotFound` handling already in `Publish` still applies when installers are disabled, when `ThrowOnMissingTopicWhenPublishing` skipped the check above, or when the topic still looks missing immediately after creation.
+- It reads the topic with `GetTopic` and creates it only when Pub/Sub reports `NotFound`. It ignores `AlreadyExists` from a concurrent creator. Subscribing with installers enabled uses the same method, `PubSubInstaller.EnsureTopicExists`.
+- It records the topic only after a check succeeds, and does not check it again in that process. The next publish repeats a failed or canceled check.
+- It logs at `Information` level when it creates a topic.
+- After the check, a publish that still finds the topic missing throws instead of logging a warning and skipping, so recoverability retries it. [Core's dispatcher contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-dispatchers.md#multicast-operations) allows this.
+- `ThrowOnMissingTopicWhenPublishing` turns creation off. The setting exists to report a missing topic, and creating the topic would hide it.
+- `Send` never creates a topic. A queue topic without its subscription loses every message sent to it, so a missing queue keeps throwing; see [Queues](../topology.md#queues).
 
 ## Consequences
 
-- A publish to a brand new event type, with installers enabled, creates its topic on the first attempt, rather than leaving every publish skipped until some subscriber's installer happens to create it.
-- A subscriber that subscribes after the publisher has already published at least once finds the topic already there, so its `SubscribeAll` only needs to create the subscription.
-- This does not retroactively deliver anything: a message published before any subscription exists is discarded by Pub/Sub regardless of which side created the topic.
-- A provisioning failure (for example, missing `pubsub.topics.create`) propagates out of `Publish` directly, separate from the `NotFound`-handling `try`/`catch` around the publish call itself, so it is never mistaken for, or swallowed as, a missing destination.
-- Creating resources from `Publish` means a project with many event types first published around the same time can see a burst of `CreateTopic` calls, one per topic, each paying the control-plane latency `PubSubInstaller` already pays at install time; see [Share one service endpoint between publisher and subscriber clients](2026-10-15-shared-service-endpoint.md) for measurements. This is a one-time cost per topic, not a per-message one.
+- After the first publish of an event type, a subscriber can subscribe without permission to create topics.
+- Events published before the first subscription still reach no one. This is accepted, because Pub/Sub discards them whichever side creates the topic.
+- Publishing with installers enabled needs `pubsub.topics.get` on each event topic, and `pubsub.topics.create` for a topic that is missing; see [Provisioning without installers](../topology.md#provisioning-without-installers). A failed check fails the publish. An identity without these permissions needs installers disabled or `ThrowOnMissingTopicWhenPublishing` set.
+- The first publish to each topic in each process waits for one or two administration calls. Many event types published for the first time at once cause one check each. This one-time cost is accepted; [Share one service endpoint between publisher and subscriber clients](2026-10-15-shared-service-endpoint.md) has latency measurements for administration calls.
+- A topic deleted while the endpoint runs is not recreated. Publishes to it throw until the endpoint restarts and creates it again.
+- If Pub/Sub reports `NotFound` for a topic the dispatcher just created, that publish throws, and recoverability retries it. Whether Pub/Sub returns `NotFound` for a new topic has not been measured.
 
 ## Alternative approaches
 
-### Publish first, create and retry on failure, as ASB's #1555 did
+### Publish first, and create the topic when the publish fails
 
-Rejected for the reasons ASB's comparison already gives: a shared creation task, bounded retry attempts, and a recovery budget to build and reason about, for a connection-staleness problem this transport's gRPC-based publish call may not even have. If Pub/Sub's distributed backend turns out to have its own propagation lag after creation, the existing `NotFound` handling in `Publish` already covers a stale failure immediately after setup, the same way ASB's #1561 leaves that case to the caller.
+This avoids a check before the first publish to a topic that exists. It is rejected because the dispatcher would then create the topic and publish again after a failure, which adds a retry path inside the dispatcher. Checking first costs one `GetTopic` per topic per process, and recoverability retries a publish that still fails.
 
-### Never create a missing event topic from `Publish`; always wait for a subscriber
+### Leave event topics to subscribers
 
-The simplest design, and the one ASB's installers had before #1555 and #1561. Rejected because it repeats the same `NotFound` round trip, and with `ThrowOnMissingTopicWhenPublishing` off, the same warning, on every publish until some subscriber happens to subscribe - and an endpoint that only publishes a given event, with no subscriber ever in the same deployment during this endpoint's lifetime, never gets the topic at all.
+This was the behavior before this decision, and publishing needs no topic permissions. It is rejected because publishes fail and log a warning until a subscriber with installers subscribes, and a subscriber without installers cannot subscribe until something creates the topic.
 
-### Check and create the topic as part of building its `PublisherClient`
+### Always call `CreateTopic` and ignore `AlreadyExists`
 
-Building the client is shared by `Send` and `Publish`. Rejected because `Send`'s destinations are queues, and a missing queue must keep throwing rather than being silently created without its subscription; folding topic creation into the client build would apply it to both without a way to opt a queue out. `DestinationPublisher` keeps the topic check as a separate call that only `Publish` makes.
+Installers create queue topics this way, and it saves the read. It is rejected because Pub/Sub can check `pubsub.topics.create` before it reports `AlreadyExists`, as it does for subscriptions. Publishing to a topic that deployment created would then need that permission, which a send-only endpoint does not otherwise need.
+
+### Create the topic when building its `PublisherClient`
+
+This puts the client and the topic in one step. It is rejected because `Send` and `Publish` share the client build, and a missing queue must keep throwing.
