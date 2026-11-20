@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -12,10 +13,13 @@ using Microsoft.Extensions.Logging;
 using NServiceBus;
 using NServiceBus.Transport;
 
-sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
+sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, bool setupInfrastructure, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
 {
     // PublisherClient owns batching and must remain long-lived. Lazy<Task> prevents duplicate creation per destination.
     readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
+
+    // Checked and created at most once per topic. See docs/decisions/2026-11-20-publisher-creates-missing-event-topics.md.
+    readonly ConcurrentDictionary<string, Lazy<Task>> provisionedEventTopics = new(StringComparer.Ordinal);
 
     public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
     {
@@ -89,8 +93,15 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     {
         DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
-        // Installers cannot enumerate event types this endpoint may publish, so deployment must provision event topics.
+        // Installers cannot enumerate event types this endpoint may publish, so they cannot provision
+        // event topics. When installers are enabled, the first publish to each topic does instead.
         var topicId = topology.GetPublishTopic(operation.MessageType);
+
+        if (setupInfrastructure && !settings.ThrowOnMissingTopicWhenPublishing)
+        {
+            await EnsureEventTopicExists(topicId, cancellationToken).ConfigureAwait(false);
+        }
+
         var publisher = await GetOrCreatePublisher(topicId, cancellationToken).ConfigureAwait(false);
 
         try
@@ -99,7 +110,8 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
-            // An event topic may remain unprovisioned until the event has subscribers.
+            // Reachable when installers are disabled, ThrowOnMissingTopicWhenPublishing is true,
+            // or when the topic still looks missing right after creation.
             if (settings.ThrowOnMissingTopicWhenPublishing)
             {
                 throw;
@@ -107,6 +119,28 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
             LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
         }
+    }
+
+    // Checked and created at most once per topic; a failure is not cached, so a later publish retries it.
+    internal async Task EnsureEventTopicExists(string topicId, CancellationToken cancellationToken = default)
+    {
+        var lazy = provisionedEventTopics.GetOrAdd(topicId, id => new Lazy<Task>(() => CreateEventTopicIfMissing(id, cancellationToken)));
+
+        try
+        {
+            await lazy.Value.ConfigureAwait(false);
+        }
+        catch
+        {
+            provisionedEventTopics.TryRemove(new KeyValuePair<string, Lazy<Task>>(topicId, lazy));
+            throw;
+        }
+    }
+
+    async Task CreateEventTopicIfMissing(string topicId, CancellationToken cancellationToken)
+    {
+        var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
+        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
     }
 
     Task<PublisherClient> GetOrCreatePublisher(string destination, CancellationToken cancellationToken) =>

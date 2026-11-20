@@ -417,7 +417,7 @@ public class GooglePubSubMessageReceiverTests
                 configureTopology(topology);
             }
 
-            var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+            var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, setupInfrastructure, NullLogger<GooglePubSubMessageDispatcher>.Instance);
             receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, setupInfrastructure, factory, receiver.Logger, "error", dispatcher);
             await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
 

@@ -36,7 +36,7 @@ Each concrete event type publishes to its own topic. The default topic ID is `ev
 
 Each subscribing endpoint has one subscription on each event topic, with the ID `{receive address}-{topic ID}`. When that ID exceeds 255 characters, the transport uses `sub-` followed by 16 hexadecimal characters of a SHA-256 hash of the ID.
 
-The publisher does not create event topics. When an event topic does not exist, the dispatcher logs a warning and skips the publish. Set `ThrowOnMissingTopicWhenPublishing` to throw instead.
+With installers enabled, the dispatcher creates a missing event topic itself, once per topic, before the first publish to it; see [Create a missing event topic before the first publish to it](decisions/2026-11-20-publisher-creates-missing-event-topics.md). A later publish to the same topic does not check again, even if something deletes it while the endpoint runs. With installers disabled, or when `ThrowOnMissingTopicWhenPublishing` is set, the dispatcher does not attempt creation: with the setting off, it logs a warning and skips the publish when the topic does not exist; with the setting on, it throws instead.
 
 Subscribing to an event creates the endpoint's subscription on the event topic when it does not exist, whether or not installers are enabled. NServiceBus core does not treat subscriptions as part of installers; see its [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#subscriptions). The transport reads the subscription first and creates it only when Pub/Sub reports that it does not exist. A subscription that deployment created therefore works without the permission to create subscriptions, because Pub/Sub checks that permission before it checks whether the subscription exists.
 
@@ -97,7 +97,7 @@ Subscribing and receiving need these permissions, whether or not installers are 
 - `pubsub.subscriptions.consume` on each subscription the endpoint receives from
 - `pubsub.subscriptions.create` on the project and `pubsub.topics.attachSubscription` on the event topic, to create an event subscription that does not exist
 
-With installers enabled, subscribing also needs `pubsub.topics.create` on the project to create the shared event topic. The transport attempts topic creation even when the topic already exists.
+With installers enabled, subscribing and publishing also need `pubsub.topics.create` on the project to create the shared event topic. The transport attempts topic creation even when the topic already exists.
 
 The Pub/Sub Subscriber role (`roles/pubsub.subscriber`) grants `consume` and `attachSubscription`. The Pub/Sub Viewer role (`roles/pubsub.viewer`) grants `get` and `list`. Of the predefined Pub/Sub roles, only Pub/Sub Editor and Pub/Sub Admin grant `pubsub.subscriptions.create`. See [Pub/Sub roles and permissions](https://cloud.google.com/iam/docs/roles-permissions/pubsub) and [Pub/Sub access control](https://cloud.google.com/pubsub/docs/access-control).
 

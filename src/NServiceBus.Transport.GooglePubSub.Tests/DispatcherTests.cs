@@ -1,9 +1,13 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
+using Google.Cloud.PubSub.V1;
+using Grpc.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.DelayedDelivery;
 using NServiceBus.Routing;
@@ -136,6 +140,98 @@ public class DispatcherTests
         });
     }
 
+    [Test]
+    public async Task EnsureEventTopicExists_TopicMissing_CreatesIt()
+    {
+        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        admin.MissingTopicIds["topic-a"] = true;
+
+        await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
+
+        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+    }
+
+    [Test]
+    public async Task EnsureEventTopicExists_TopicAlreadyExists_SwallowsAlreadyExists()
+    {
+        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        // Not in MissingTopicIds, so the fake reports AlreadyExists, as a real topic would.
+
+        await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
+
+        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+    }
+
+    [Test]
+    public async Task EnsureEventTopicExists_CalledTwiceForSameTopic_CreatesOnlyOnce()
+    {
+        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        admin.MissingTopicIds["topic-a"] = true;
+
+        await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
+        await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
+
+        Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a" }));
+    }
+
+    [Test]
+    public async Task EnsureEventTopicExists_CreationFails_DoesNotCacheFailure()
+    {
+        var (dispatcher, admin) = await CreateDispatcherWithFakeAdmin(CancellationToken.None).ConfigureAwait(false);
+        admin.MissingTopicIds["topic-a"] = true;
+        admin.FailuresBeforeSuccess = 1;
+
+        var exception = await Assert.ThrowsAsync<RpcException>(() => dispatcher.EnsureEventTopicExists("topic-a")).ConfigureAwait(false);
+        await dispatcher.EnsureEventTopicExists("topic-a").ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.Unavailable));
+            Assert.That(admin.CreateAttempts, Is.EqualTo(new[] { "topic-a", "topic-a" }));
+        });
+    }
+
+    static async Task<(GooglePubSubMessageDispatcher Dispatcher, FakePublisherAdminClient Admin)> CreateDispatcherWithFakeAdmin(CancellationToken cancellationToken)
+    {
+        var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
+        var factory = new PubSubClientFactory(settings, null);
+        var admin = new FakePublisherAdminClient();
+
+        // The factory has no seam for the admin client; seed its cache instead, as GooglePubSubMessageReceiverTests does.
+        typeof(PubSubClientFactory).GetField("publisherAdmin", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(factory, Task.FromResult<PublisherServiceApiClient>(admin));
+
+        var dispatcher = new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), factory, setupInfrastructure: true, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+        return (dispatcher, admin);
+    }
+
+    sealed class FakePublisherAdminClient : PublisherServiceApiClient
+    {
+        public ConcurrentDictionary<string, bool> MissingTopicIds { get; } = new();
+
+        public ConcurrentQueue<string> CreateAttempts { get; } = new();
+
+        public int FailuresBeforeSuccess { get; set; }
+
+        public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
+        {
+            CreateAttempts.Enqueue(name.TopicId);
+
+            if (FailuresBeforeSuccess > 0)
+            {
+                FailuresBeforeSuccess--;
+                throw new RpcException(new Status(StatusCode.Unavailable, "transient"));
+            }
+
+            if (!MissingTopicIds.TryRemove(name.TopicId, out _))
+            {
+                throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
+            }
+
+            return Task.FromResult(new Topic { TopicName = name });
+        }
+    }
+
     static TransportTransaction RecoveringTransaction()
     {
         var transaction = new TransportTransaction();
@@ -165,7 +261,7 @@ public class DispatcherTests
     static async Task<GooglePubSubMessageDispatcher> CreateDispatcher(CancellationToken cancellationToken)
     {
         var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
-        return new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), NullLogger<GooglePubSubMessageDispatcher>.Instance);
+        return new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), setupInfrastructure: false, NullLogger<GooglePubSubMessageDispatcher>.Instance);
     }
 
     sealed class SomeEvent : IEvent;
