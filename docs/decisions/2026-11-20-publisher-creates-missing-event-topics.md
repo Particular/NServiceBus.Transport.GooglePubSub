@@ -42,7 +42,7 @@ This was the behavior before this decision, and publishing needs no topic permis
 
 ### Always call `CreateTopic` and ignore `AlreadyExists`
 
-Installers create queue topics this way, and it saves the read. It is rejected because Pub/Sub can check `pubsub.topics.create` before it reports `AlreadyExists`, as it does for subscriptions. Publishing to a topic that deployment created would then need that permission, which a send-only endpoint does not otherwise need.
+Installers create queue topics this way, and it saves the read. It is rejected because Pub/Sub checks `pubsub.topics.create` before it reports `AlreadyExists`. Publishing to a topic that deployment created would then need that permission, which a send-only endpoint does not otherwise need. On 2026-11-20, an identity with `pubsub.topics.get` and `pubsub.topics.publish` on an existing topic, but without `pubsub.topics.create`, got `PERMISSION_DENIED` from `CreateTopic` on that topic, while `GetTopic` and `Publish` succeeded.
 
 ### Create the topic when building its `PublisherClient`
 
