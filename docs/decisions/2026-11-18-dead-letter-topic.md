@@ -27,7 +27,9 @@ The Azure Service Bus transport uses its native dead-letter queue for messages i
 
 The transport supports a dead-letter topic that the user configures on a subscription. It does not create or change dead-letter policies.
 
-- Immediate retries run in memory. When `OnError` returns `RetryRequired`, `MessageProcessor` calls `OnMessage` again with the original headers, without completing the message. The lease renewal loop keeps extending the message's ack deadline, up to `MaxAutoLeaseRenewalDuration` in total. Immediate retries then use no delivery attempts, whether or not the subscription has a dead-letter topic.
+- Immediate retries run in memory. When `OnError` returns `RetryRequired`, `MessageProcessor` calls `OnMessage` again with the original headers, without completing the message. The lease renewal loop keeps extending the message's ack deadline. Immediate retries then use no delivery attempts, whether or not the subscription has a dead-letter topic.
+- `MaxAutoLeaseRenewalDuration` applies to each call to `OnMessage`. Before each in-memory retry, `MessageProcessor` calls a callback from `SubscriptionPump` that replaces the message's lease with one that starts at that moment. The pump measures the cap from the lease's start, so the cap keeps its meaning as the longest a single handler run can take.
+- When the receiver is stopping, it does not start another in-memory retry. It nacks the message, as it does for a message that is waiting for a concurrency slot.
 - The immediate failure count is a local count of the in-memory attempts. `RetryStateTracker` keeps only the delayed retry state.
 - When it reads a subscription before starting its pump, the receiver also reads `DeadLetterPolicy`. It already reads the subscription to configure retention.
 - When the subscription has a dead-letter policy, the receiver logs a warning if `MaxDeliveryAttempts` is less than the number of delayed retries in core's default policy plus 2: one for the first delivery and one spare for a stop, a lease cap, or a failed acknowledgment. The check is a warning because a custom recoverability policy can request any number of delayed retries.
@@ -41,6 +43,10 @@ The transport supports a dead-letter topic that the user configures on a subscri
 - Messages in the dead-letter topic do not appear in ServicePulse. Users must attach a subscription to the dead-letter topic and monitor it; Pub/Sub loses messages published to a topic without subscriptions. The topology documentation states this.
 - A message holds its concurrency slot during its immediate retries. With 5 immediate retries of a handler that fails quickly, the cost is small. With a slow handler, the slot is held for up to 6 handler runs. The transport accepts this; core makes the same allowance for in-memory retries.
 - All immediate retries of a message run on the instance that received it. The immediate failure count is exact, and no longer restarts when Pub/Sub redelivers to another instance or when the LRU cache evicts the entry. This removes the scale-out imprecision noted in `MessageProcessor`.
+- A failing message can be held for up to (1 + immediate retries) × `MaxAutoLeaseRenewalDuration`: 6 hours with the default policy and cap, and 72 hours with the maximum cap of 12 hours. Pub/Sub limits each `ModifyAckDeadline` to 600 seconds but documents no limit on the total extension; [lease management](https://cloud.google.com/pubsub/docs/lease-management) describes the one-hour default of Google's client libraries as a client setting. Holding a lease for more than an hour has not been tested against Google Cloud, and the record of the 12-hour maximum, in [#24](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/24), does not give a reason for it. A test that holds a lease for several hours across a StreamingPull reconnect, then acknowledges it and checks for redelivery, must pass before this is implemented.
+- Subscription retention, counted from publish time, also bounds the in-memory retries. Pub/Sub drops an unacknowledged message when retention expires, even while its lease is held. The retention check before a delayed retry does not cover in-memory retries, so a subscription whose retention is shorter than the time its in-memory retries take loses the message without a warning. With the installer's 7-day retention, the 72-hour maximum fits.
+- A single handler run that exceeds the cap is redelivered while it still runs, as it is without in-memory retries. The redelivery counts as a delivery attempt and starts a new in-memory failure count.
+- `docs/configuration.md` describes `MaxAutoLeaseRenewalDuration` as the cap for each handler run, including each immediate retry.
 - Immediate retries no longer pass through Pub/Sub's subscription retry policy. A subscription with an exponential backoff retry policy delays only delayed retries and other redeliveries.
 - The `delivery_attempt` check for missing IAM roles relies on behavior the Pub/Sub documentation does not state. It must be verified against Google Cloud before the transport depends on it, because the emulator does not support IAM. If the field is not 0 when roles are missing, the receiver cannot detect the problem, and a message that it cannot read is redelivered until subscription retention expires. The topology documentation lists the required roles as a mitigation.
 - A user can still set `MaxDeliveryAttempts` below the startup check, or use a custom policy with more delayed retries. Pub/Sub then forwards a message before recoverability finishes. The startup warning names the subscription and the required value.
@@ -85,3 +91,23 @@ When the subscription has a dead-letter policy, `delivery_attempt` survives rede
 - Core reads the count from the `NServiceBus.Retries` header and checks `NServiceBus.Retries.Timestamp`. The transport would have to write `NServiceBus.Retries` from `delivery_attempt` and has no source for the timestamp without the snapshot.
 
 Before deciding, measure against Google Cloud whether a delayed retry, which lets a non-zero ack deadline expire, increments `delivery_attempt` by exactly one, and how the value behaves when several instances receive the same message.
+
+### Restart the lease for each in-memory retry, or keep one lease per delivery
+
+The decision restarts the lease before each in-memory retry. The alternative keeps the pump as it is: one lease per delivery, measured from receipt, so `MaxAutoLeaseRenewalDuration` bounds the total time a delivery holds a message, including its in-memory retries. When the remaining lease is used up, the transport does not start another immediate retry, and the message moves on to its delayed retries, or to the error queue when none remain. A low cap then moves a slow, failing message to the error queue earlier instead of holding it longer.
+
+For keeping one lease per delivery:
+
+- The pump and its lease handling do not change, and `MessageProcessor` needs no callback into `SubscriptionPump`.
+- A message is held for at most the cap: 60 minutes by default and 12 hours at most. Hold times stay within what the transport allows today, so no lease longer than 12 hours needs to be tested, and exposure to retention expiry stays as it is.
+- A concurrency slot is held for at most the cap, so slow, failing messages cannot take capacity for several hours.
+- Handlers that fail quickly, the common case, are not affected: six runs of a few seconds stay far below the cap.
+
+Against it:
+
+- A slow, failing handler gets fewer immediate retries than configured. Core tells users that the configured number of immediate retries is a minimum; see [counting failures](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#counting-failures). Skipping retries breaks that, so the transport must log a warning that names the cap each time it skips them.
+- The transport needs a way to skip the remaining immediate retries. Its recoverability behavior, which already replaces `DelayedRetry`, would replace `ImmediateRetry` when the lease is used up, which requires `MessageProcessor` to pass the lease's start into the recoverability context. Satellites bypass that behavior, so for them the loop nacks instead, which uses a delivery attempt and restarts the in-memory count.
+- The setting changes meaning. Its documentation tells users to set it "higher than the endpoint's longest-running handler". A user who followed that advice gets fewer immediate retries for handlers that fail close to that duration.
+- A single handler run that exceeds the cap is still redelivered while it runs, as with the decision.
+
+The question is whether fewer immediate retries for slow, failing handlers is an acceptable price for a bound on hold time and no untested long leases.
