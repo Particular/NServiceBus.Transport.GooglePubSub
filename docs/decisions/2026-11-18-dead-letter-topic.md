@@ -94,20 +94,29 @@ Before deciding, measure against Google Cloud whether a delayed retry, which let
 
 ### Restart the lease for each in-memory retry, or keep one lease per delivery
 
-The decision restarts the lease before each in-memory retry. The alternative keeps the pump as it is: one lease per delivery, measured from receipt, so `MaxAutoLeaseRenewalDuration` bounds the total time a delivery holds a message, including its in-memory retries. When the remaining lease is used up, the transport does not start another immediate retry, and the message moves on to its delayed retries, or to the error queue when none remain. A low cap then moves a slow, failing message to the error queue earlier instead of holding it longer.
+The decision restarts the lease before each in-memory retry. The alternative keeps the pump as it is: one lease per delivery, measured from receipt, so `MaxAutoLeaseRenewalDuration` bounds the total time a delivery holds a message, including its in-memory retries. When the remaining lease is used up, the transport does not start another immediate retry. What it does next depends on whether Pub/Sub will deliver the message again:
+
+- When the subscription has a dead-letter policy and `delivery_attempt` has reached `MaxDeliveryAttempts`, this is the last delivery. Releasing the message would let Pub/Sub forward it to the dead-letter topic without fault headers. The transport moves it to the error queue instead and logs a warning that names the subscription, the cap, and the number of immediate retries the message had.
+- Otherwise the transport nacks the message. The next delivery gets a new lease, and the in-memory failure count starts again.
+
+A low cap then sends a slow, failing message to the error queue earlier on its last delivery, instead of holding it for longer.
 
 For keeping one lease per delivery:
 
 - The pump and its lease handling do not change, and `MessageProcessor` needs no callback into `SubscriptionPump`.
-- A message is held for at most the cap: 60 minutes by default and 12 hours at most. Hold times stay within what the transport allows today, so no lease longer than 12 hours needs to be tested, and exposure to retention expiry stays as it is.
+- A message is held for at most the cap per delivery: 60 minutes by default and 12 hours at most. Hold times stay within what the transport allows today, so no lease longer than 12 hours needs to be tested, and exposure to retention expiry stays as it is.
 - A concurrency slot is held for at most the cap, so slow, failing messages cannot take capacity for several hours.
 - Handlers that fail quickly, the common case, are not affected: six runs of a few seconds stay far below the cap.
+- When deliveries remain, the message gets at least the configured number of immediate retries, because the count starts again on the next delivery. Core tells users that the configured number is a minimum; see [counting failures](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#counting-failures).
 
 Against it:
 
-- A slow, failing handler gets fewer immediate retries than configured. Core tells users that the configured number of immediate retries is a minimum; see [counting failures](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#counting-failures). Skipping retries breaks that, so the transport must log a warning that names the cap each time it skips them.
-- The transport needs a way to skip the remaining immediate retries. Its recoverability behavior, which already replaces `DelayedRetry`, would replace `ImmediateRetry` when the lease is used up, which requires `MessageProcessor` to pass the lease's start into the recoverability context. Satellites bypass that behavior, so for them the loop nacks instead, which uses a delivery attempt and restarts the in-memory count.
-- The setting changes meaning. Its documentation tells users to set it "higher than the endpoint's longest-running handler". A user who followed that advice gets fewer immediate retries for handlers that fail close to that duration.
-- A single handler run that exceeds the cap is still redelivered while it runs, as with the decision.
+- On the last delivery, a slow, failing handler gets fewer immediate retries than configured, and no delayed retries, before it reaches the error queue. This contradicts core's statement that the configured number is a minimum, so the warning is the only signal.
+- Each release when the lease is used up is a nack, which uses a delivery attempt. It takes the spare attempt in the startup check, so a message that also needs all its delayed retries can reach its last delivery before recoverability finishes.
+- Whether a delivery is the last one is approximate. Google describes the count as best effort: Pub/Sub can forward the message after fewer attempts than `MaxDeliveryAttempts`, which the transport cannot detect, or deliver it again after the transport moved it to the error queue, which then finds it already acknowledged.
+- The transport needs a way to move the message to the error queue from inside its loop. Its recoverability behavior, which already replaces `DelayedRetry`, would replace `ImmediateRetry` with core's move to the error queue, so core adds the fault headers. That requires `MessageProcessor` to pass the lease's start and whether this is the last delivery into the recoverability context. Satellites bypass that behavior, so for them the transport builds the fault headers itself, as `SubscriptionRetentionPolicy` already does for satellite delayed retries.
+- Without a dead-letter policy, Pub/Sub delivers the message until retention expires, so the transport always nacks. A slow, failing message then keeps cycling, with its count starting again on each delivery, until subscription retention expires. It never reaches the error queue when the configured immediate retries take longer than the cap.
+- The setting changes meaning. Its documentation tells users to set it "higher than the endpoint's longest-running handler". A user who followed that advice sees more releases for handlers that fail close to that duration.
+- A single handler run that exceeds the cap is still redelivered while it runs, as with the decision. When that was the last delivery, Pub/Sub forwards the message to the dead-letter topic while the handler runs.
 
-The question is whether fewer immediate retries for slow, failing handlers is an acceptable price for a bound on hold time and no untested long leases.
+The question is whether moving slow, failing messages to the error queue early on their last delivery, and releasing them on earlier deliveries, is an acceptable price for a bound on hold time and no untested long leases.
