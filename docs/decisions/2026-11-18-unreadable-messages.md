@@ -8,7 +8,9 @@ In this transport only one step runs before `MessageContext` exists and can fail
 
 `MessageProcessor.Process` does not catch that exception. `SubscriptionPump.ProcessMessage` logs it at `Error` and completes the message with an ack deadline of 0. Pub/Sub redelivers the message immediately, and the cycle repeats until subscription retention expires, which is 7 days with the subscription the installer creates. Each cycle logs an error and takes a concurrency slot. [Topology](../topology.md#provisioning-without-installers) tells users not to add a dead-letter topic, so Pub/Sub does not end the cycle either.
 
-RabbitMQ, Amazon SQS, Azure Storage Queues, and SQL Server detect the same case before calling `OnMessage` and move the message to the error queue unchanged. Azure Service Bus moves it to its native dead-letter queue. None of them adds `NServiceBus.FailedQ` or exception headers, so ServicePulse has no queue to return such a message to.
+RabbitMQ, Amazon SQS, Azure Storage Queues, and SQL Server detect the same case before calling `OnMessage` and move the message to the error queue unchanged. Azure Service Bus moves it to its native dead-letter queue. None of them adds `NServiceBus.FailedQ` or exception headers, so ServicePulse has no queue to return such a message to. When the move fails, RabbitMQ, Amazon SQS, Azure Service Bus, and Azure Storage Queues log the failure and let the message return. SQL Server rolls back the receive and reports the failure to a circuit breaker, which raises a critical error when failures continue for its wait time.
+
+In this transport, a failed dispatch to the error queue raises a critical error in the other paths that move a message there. When core's move to the error queue fails inside `OnError`, `MessageProcessor` raises a critical error, as core's [recoverability contract](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#when-onerror-throws) requires. The satellite fallback described in [Delay retries by setting the ack deadline](2026-10-15-delayed-retries-ack-deadline.md) does the same.
 
 ServiceControl reads the error queue through this transport's receiver; see [Carry headers that exceed Pub/Sub attribute limits](2026-10-31-header-overflow.md). An unchanged copy keeps the attribute the receiver failed to read, so ServiceControl fails to read the copy in the same way.
 
@@ -31,7 +33,7 @@ The dispatcher writes the copy in the overflow format when its headers do not fi
 
 The receiver logs the move once at `Error`, with the native message ID, the subscription, and the exception.
 
-When the move fails, the receiver sets the message's ack deadline to 10 seconds rather than 0. The message returns, and the receiver tries the move again, without the immediate redelivery cycle described under Context.
+When the move fails, the receiver raises a critical error with the message ``Failed to move message with native ID: `{nativeMessageId}` to the error queue`` and the dispatch exception. It then sets the message's ack deadline to 10 seconds rather than 0. The message returns, and the receiver tries the move again, without the immediate redelivery cycle described under Context.
 
 When the acknowledgment fails after a successful move, the receiver records the message in the existing `messagesToBeAcknowledged` cache in `MessageProcessor`. The next delivery is acknowledged without being moved again.
 
@@ -44,7 +46,7 @@ The receiver does not use a dead-letter topic, whether or not the subscription h
 - A retry from ServicePulse sends the copy back to the failed queue with the renamed attribute. The receiver reads it, but the body still starts with the overflow JSON, so the handler is likely to fail and recoverability moves the message to the error queue again. This is accepted: the fix belongs in the sender, and ServicePulse's edit and retry can correct the body.
 - Moving and acknowledging are not atomic. If the acknowledgment fails and the cache entry is evicted or another endpoint instance receives the redelivery, the error queue gets a duplicate. RabbitMQ and SQS accept the same risk.
 - The copy differs from the received message in one attribute name and the added fault headers. A consumer that reads the error topic without NServiceBus sees those differences.
-- A move that keeps failing, for example because the error queue topic is missing, delays the message by 10 seconds per attempt until subscription retention expires. The logged error identifies the cause.
+- A move that keeps failing, for example because the error queue topic is missing, raises a critical error for each attempt and delays the message by 10 seconds per attempt until subscription retention expires or the critical error action stops the endpoint. A missing error queue is reported the same way whether a handler failed or the receiver could not read the message. Each unreadable message raises its own critical error every 10 seconds; the transport has no circuit breaker to combine them, and accepts this, because the same failure already raises one critical error per failed message on the `OnError` path.
 - `docs/message-headers.md` describes the overflow format and gains a section on unreadable overflow headers when this is implemented.
 
 ## Alternative approaches
