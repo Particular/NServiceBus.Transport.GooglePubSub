@@ -12,10 +12,10 @@ using Microsoft.Extensions.Logging;
 using NServiceBus;
 using NServiceBus.Transport;
 
-sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
+sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings settings, PubSubEventTopology topology, PubSubClientFactory factory, bool setupInfrastructure, ILogger<GooglePubSubMessageDispatcher> logger) : IMessageDispatcher
 {
-    // PublisherClient owns batching and must remain long-lived. Lazy<Task> prevents duplicate creation per destination.
-    readonly ConcurrentDictionary<string, Lazy<Task<PublisherClient>>> publishers = new(StringComparer.Ordinal);
+    // PublisherClient owns batching and must remain long-lived.
+    readonly ConcurrentDictionary<string, DestinationPublisher> publishers = new(StringComparer.Ordinal);
 
     public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
     {
@@ -31,18 +31,18 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     public async Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
         var shutdowns = publishers.Values
-            .Where(lazy => lazy.IsValueCreated)
-            .Select(lazy => ShutdownPublisherAsync(lazy.Value, logger, cancellationToken));
+            .Select(publisher => publisher.Client)
+            .OfType<PublisherClient>()
+            .Select(client => ShutdownPublisherAsync(client, logger, cancellationToken));
 
         await Task.WhenAll(shutdowns).ConfigureAwait(false);
         publishers.Clear();
     }
 
-    static async Task ShutdownPublisherAsync(Task<PublisherClient> publisherTask, ILogger logger, CancellationToken cancellationToken)
+    static async Task ShutdownPublisherAsync(PublisherClient publisher, ILogger logger, CancellationToken cancellationToken)
     {
         try
         {
-            var publisher = await publisherTask.ConfigureAwait(false);
             await publisher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -61,7 +61,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
         var destination = ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, operation.Destination);
-        var publisher = await GetOrCreatePublisher(destination, cancellationToken).ConfigureAwait(false);
+        var publisher = await GetPublisher(destination).GetClient(cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
     }
 
@@ -89,35 +89,31 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     {
         DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
-        // Installers cannot enumerate event types this endpoint may publish, so deployment must provision event topics.
+        // Installers cannot enumerate event types this endpoint may publish, so they cannot provision
+        // event topics. When installers are enabled, the first publish to each topic does instead.
         var topicId = topology.GetPublishTopic(operation.MessageType);
-        var publisher = await GetOrCreatePublisher(topicId, cancellationToken).ConfigureAwait(false);
+        var destinationPublisher = GetPublisher(topicId);
 
+        if (setupInfrastructure && !settings.ThrowOnMissingTopicWhenPublishing)
+        {
+            await destinationPublisher.EnsureTopicExists(cancellationToken).ConfigureAwait(false);
+        }
+
+        var publisher = await destinationPublisher.GetClient(cancellationToken).ConfigureAwait(false);
+
+        // With installers enabled, a topic still missing here is an error, so the publish throws and recoverability retries it.
         try
         {
             await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
         }
-        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound && !setupInfrastructure && !settings.ThrowOnMissingTopicWhenPublishing)
         {
-            // An event topic may remain unprovisioned until the event has subscribers.
-            if (settings.ThrowOnMissingTopicWhenPublishing)
-            {
-                throw;
-            }
-
             LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
         }
     }
 
-    Task<PublisherClient> GetOrCreatePublisher(string destination, CancellationToken cancellationToken) =>
-        publishers.GetOrAdd(destination, dest => new Lazy<Task<PublisherClient>>(() => BuildPublisher(dest, cancellationToken))).Value;
-
-    Task<PublisherClient> BuildPublisher(string destination, CancellationToken cancellationToken)
-    {
-        PubSubResourceName.Validate(destination);
-        var topicName = TopicName.FromProjectTopic(settings.ProjectId, destination);
-        return factory.CreatePublisherClientAsync(topicName, cancellationToken);
-    }
+    internal DestinationPublisher GetPublisher(string destination) =>
+        publishers.GetOrAdd(destination, static (dest, state) => new DestinationPublisher(dest, state.settings, state.factory, state.logger), (settings, factory, logger));
 
     [LoggerMessage(LogLevel.Warning, "Error shutting down a PublisherClient during transport shutdown.")]
     static partial void LogPublisherShutdownFailed(ILogger logger, Exception exception);

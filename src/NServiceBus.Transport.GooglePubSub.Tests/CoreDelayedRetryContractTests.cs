@@ -423,7 +423,7 @@ public class CoreDelayedRetryContractTests
         {
             this.dispatchedOperations = dispatchedOperations;
             var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions(), "project");
-            dispatcher = new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), NullLogger<GooglePubSubMessageDispatcher>.Instance);
+            dispatcher = new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), setupInfrastructure: false, NullLogger<GooglePubSubMessageDispatcher>.Instance);
         }
 
         public async Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)

@@ -38,7 +38,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // Raw-mode hosts may provide no service provider or one without logging. See docs/logging.md.
         var loggerFactory = serviceProvider?.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
 
-        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
+        dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, hostSettings.SetupInfrastructure, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
         Dispatcher = dispatcher;
 
         var receiverLogger = loggerFactory.CreateLogger<GooglePubSubMessageReceiver>();

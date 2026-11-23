@@ -72,7 +72,7 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
 
         if (publisherAdmin is not null)
         {
-            await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
+            await PubSubInstaller.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
         }
 
         var subscription = await GetOrCreateSubscription(eventType, topicId, subscriptionId, subscriberAdmin, cancellationToken).ConfigureAwait(false);

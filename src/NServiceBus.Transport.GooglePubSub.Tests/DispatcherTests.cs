@@ -1,9 +1,16 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
+using Google.Api.Gax;
+using Google.Cloud.PubSub.V1;
+using Grpc.Core;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.DelayedDelivery;
 using NServiceBus.Routing;
@@ -136,6 +143,260 @@ public class DispatcherTests
         });
     }
 
+    [Test]
+    public async Task EnsureTopicExists_TopicMissing_CreatesIt()
+    {
+        var invoker = new RecordingCallInvoker { TopicExists = false };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
+
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic" }));
+    }
+
+    [Test]
+    public async Task EnsureTopicExists_TopicExists_DoesNotCreateIt()
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
+
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic" }));
+    }
+
+    [Test]
+    public async Task EnsureTopicExists_TopicCreatedConcurrently_SwallowsAlreadyExists()
+    {
+        var invoker = new RecordingCallInvoker { TopicExists = false, CreatedConcurrently = true };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
+
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic" }));
+    }
+
+    [Test]
+    public async Task EnsureTopicExists_CalledTwiceForSameTopic_ChecksOnlyOnce()
+    {
+        var invoker = new RecordingCallInvoker { TopicExists = false };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
+        await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
+
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic" }));
+    }
+
+    [Test]
+    public async Task EnsureTopicExists_CreationFails_DoesNotCacheFailure()
+    {
+        var invoker = new RecordingCallInvoker { TopicExists = false, CreateFailures = 1 };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        var exception = await Assert.ThrowsAsync<RpcException>(async () => await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false)).ConfigureAwait(false);
+        await dispatcher.GetPublisher("topic-a").EnsureTopicExists().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.Internal));
+            Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic", "GetTopic", "CreateTopic" }));
+        });
+    }
+
+    [Test]
+    public async Task EnsureTopicExists_FirstCallerCanceled_NextCallerCreatesTopic()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var invoker = new RecordingCallInvoker { TopicExists = false, CreateGate = release.Task };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+        using var cancellation = new CancellationTokenSource();
+
+        var first = dispatcher.GetPublisher("topic-a").EnsureTopicExists(cancellation.Token).AsTask();
+        var second = dispatcher.GetPublisher("topic-a").EnsureTopicExists().AsTask();
+        await cancellation.CancelAsync().ConfigureAwait(false);
+
+        Assert.That(async () => await first.ConfigureAwait(false), Throws.InstanceOf<OperationCanceledException>());
+
+        release.SetResult();
+        await second.ConfigureAwait(false);
+
+        Assert.That(invoker.Calls.Count(call => call == "CreateTopic"), Is.EqualTo(2));
+    }
+
+    [TestCase(true, false, true)]
+    [TestCase(false, false, false)]
+    [TestCase(true, true, false)]
+    [TestCase(false, true, false)]
+    public async Task Publish_ChecksTopicOnlyWithInstallersAndWithoutThrowOnMissingTopic(bool setupInfrastructure, bool throwOnMissingTopic, bool expectCheck)
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure, throwOnMissingTopic);
+
+        await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(invoker.Calls, expectCheck ? Has.Member("GetTopic") : Has.No.Member("GetTopic"));
+            Assert.That(invoker.Calls, Has.No.Member("CreateTopic"));
+            Assert.That(invoker.Calls, Has.Member("Publish"));
+        });
+    }
+
+    [TestCase(true, false, true)]
+    [TestCase(false, false, false)]
+    [TestCase(true, true, true)]
+    [TestCase(false, true, true)]
+    public async Task Publish_TopicNotFound_ThrowsUnlessSkippingIsAllowed(bool setupInfrastructure, bool throwOnMissingTopic, bool expectThrow)
+    {
+        var invoker = new RecordingCallInvoker { PublishNotFound = true };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure, throwOnMissingTopic);
+
+        var dispatch = async () => await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+
+        if (expectThrow)
+        {
+            Assert.That(dispatch, Throws.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
+        }
+        else
+        {
+            Assert.That(dispatch, Throws.Nothing);
+        }
+
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Publish_WithInstallers_CreatesMissingTopicBeforePublishing()
+    {
+        var invoker = new RecordingCallInvoker { TopicExists = false };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+
+        await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+
+        Assert.That(invoker.Calls, Is.EqualTo(new[] { "GetTopic", "CreateTopic", "Publish" }));
+    }
+
+    [Test]
+    public async Task GetClient_BuildFails_RetriesOnNextCall()
+    {
+        var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
+        {
+            EmulatorDetection = EmulatorDetection.ProductionOnly,
+            ServiceEndpoint = "localhost:1"
+        }, "project");
+        var services = new ServiceCollection();
+        services.AddSingleton(ChannelCredentials.Insecure);
+        var provider = new FailOnceServiceProvider(services.BuildServiceProvider(), typeof(ChannelCredentials));
+        var dispatcher = new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, provider), setupInfrastructure: false, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+
+        Assert.That(async () => await dispatcher.GetPublisher("queue").GetClient().ConfigureAwait(false), Throws.InvalidOperationException);
+
+        var publisher = await dispatcher.GetPublisher("queue").GetClient().ConfigureAwait(false);
+
+        Assert.That(publisher.TopicName.TopicId, Is.EqualTo("queue"));
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+    }
+
+    static TransportOperations PublishOperation() =>
+        new(new TransportOperation(new OutgoingMessage("message-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent))));
+
+    static GooglePubSubMessageDispatcher CreateDispatcherWithCallInvoker(CallInvoker invoker, bool setupInfrastructure = true, bool throwOnMissingTopic = false)
+    {
+        var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions { ThrowOnMissingTopicWhenPublishing = throwOnMissingTopic }, "project");
+        var services = new ServiceCollection();
+        services.AddSingleton(invoker);
+        var topology = new PubSubEventTopology();
+        topology.PublishTo<SomeEvent>("topic-a");
+        return new GooglePubSubMessageDispatcher(settings, topology, new PubSubClientFactory(settings, services.BuildServiceProvider()), setupInfrastructure, NullLogger<GooglePubSubMessageDispatcher>.Instance);
+    }
+
+    // Answers the administration and publish calls the dispatcher makes, and records their method names in order.
+    sealed class RecordingCallInvoker : CallInvoker
+    {
+        public bool TopicExists { get; set; } = true;
+
+        // GetTopic reports the topic missing, then CreateTopic reports AlreadyExists, as when another creator wins the race.
+        public bool CreatedConcurrently { get; set; }
+
+        // Internal, because the client library retries CreateTopic on Unavailable.
+        public int CreateFailures { get; set; }
+
+        public Task CreateGate { get; set; } = Task.CompletedTask;
+
+        public bool PublishNotFound { get; set; }
+
+        public ConcurrentQueue<string> Calls { get; } = new();
+
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request)
+        {
+            Calls.Enqueue(method.Name);
+            return new AsyncUnaryCall<TResponse>(Respond<TResponse>(request!, options.CancellationToken), Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => [], () => { });
+        }
+
+        async Task<TResponse> Respond<TResponse>(object request, CancellationToken cancellationToken) =>
+            (TResponse)await Respond(request, cancellationToken).ConfigureAwait(false);
+
+        async Task<object> Respond(object request, CancellationToken cancellationToken)
+        {
+            switch (request)
+            {
+                case GetTopicRequest get:
+                    return TopicExists ? new Topic { Name = get.Topic } : throw new RpcException(new Status(StatusCode.NotFound, "missing"));
+                case Topic create:
+                    await CreateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    if (CreateFailures > 0)
+                    {
+                        CreateFailures--;
+                        throw new RpcException(new Status(StatusCode.Internal, "failed"));
+                    }
+
+                    if (CreatedConcurrently || TopicExists)
+                    {
+                        throw new RpcException(new Status(StatusCode.AlreadyExists, "exists"));
+                    }
+
+                    TopicExists = true;
+                    return create;
+                case PublishRequest when PublishNotFound:
+                    throw new RpcException(new Status(StatusCode.NotFound, "missing"));
+                case PublishRequest publish:
+                    return new PublishResponse { MessageIds = { publish.Messages.Select((_, index) => index.ToString(CultureInfo.InvariantCulture)) } };
+                default:
+                    throw new NotSupportedException(request.GetType().Name);
+            }
+        }
+
+        public override TResponse BlockingUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            throw new NotSupportedException();
+
+        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            throw new NotSupportedException();
+
+        public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+            throw new NotSupportedException();
+
+        public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+            throw new NotSupportedException();
+    }
+
+    sealed class FailOnceServiceProvider(IServiceProvider inner, Type failingType) : IServiceProvider
+    {
+        int failed;
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == failingType && Interlocked.Exchange(ref failed, 1) == 0)
+            {
+                throw new InvalidOperationException("transient");
+            }
+
+            return inner.GetService(serviceType);
+        }
+    }
+
     static TransportTransaction RecoveringTransaction()
     {
         var transaction = new TransportTransaction();
@@ -165,7 +426,7 @@ public class DispatcherTests
     static async Task<GooglePubSubMessageDispatcher> CreateDispatcher(CancellationToken cancellationToken)
     {
         var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
-        return new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), NullLogger<GooglePubSubMessageDispatcher>.Instance);
+        return new GooglePubSubMessageDispatcher(settings, new PubSubEventTopology(), new PubSubClientFactory(settings, null), setupInfrastructure: false, NullLogger<GooglePubSubMessageDispatcher>.Instance);
     }
 
     sealed class SomeEvent : IEvent;

@@ -20,6 +20,8 @@ A Pub/Sub subscription that stores messages for an input, error, or audit queue 
 
 `GooglePubSubTransportOptions.ResourceNamePrefix`, when set, is prepended to every queue address except a topic ID passed explicitly to `PublishTo`/`SubscribeTo`. As a result, multiple deployments can share one Pub/Sub project without their resource names colliding.
 
+Because an explicit `PublishTo`/`SubscribeTo` topic ID skips the prefix, it must not equal a queue address this endpoint sends to or receives on. Queues and event topics share one flat Pub/Sub namespace; a topic cannot be both a queue's own topic, with one subscription its installer owns, and a multi-subscriber event topic at the same time.
+
 `ToTransportAddress` applies the prefix for a destination core resolves by routing. Core's "already resolved address" APIs (`SetDestination`, `OverridePublicReturnAddress`, `ForwardCurrentMessageTo`, and the string overload of `AuditProcessedMessagesTo`) build a destination directly, without calling `ToTransportAddress`. The dispatcher applies the prefix to every queue destination a second time, idempotently, so these reach the same prefixed address regardless of which path produced the string. Azure Service Bus and SQS apply their own equivalent prefix the same way, for the same reason.
 
 Core hands the transport the error queue and every other registered sending address, such as the audit queue, as plain strings too (`ReceiveSettings.ErrorQueue` and the `sendingAddresses` parameter of `TransportDefinition.Initialize`), with no call to `ToTransportAddress` either. The transport applies the prefix to these when it builds its own list of queues to install, so the native topic and subscription it creates for the error and audit queues match what the dispatcher sends to. Azure Service Bus and SQS do the same for their own installers.
@@ -36,7 +38,9 @@ Each concrete event type publishes to its own topic. The default topic ID is `ev
 
 Each subscribing endpoint has one subscription on each event topic, with the ID `{receive address}-{topic ID}`. When that ID exceeds 255 characters, the transport uses `sub-` followed by 16 hexadecimal characters of a SHA-256 hash of the ID.
 
-The publisher does not create event topics. When an event topic does not exist, the dispatcher logs a warning and skips the publish. Set `ThrowOnMissingTopicWhenPublishing` to throw instead.
+With installers enabled, the dispatcher creates a missing event topic itself, once per topic, before the first publish to it. It reads the topic first and creates it only when Pub/Sub reports that it does not exist; see [Create a missing event topic before the first publish to it](decisions/2026-11-20-publisher-creates-missing-event-topics.md). A later publish to the same topic does not check again, even if something deletes it while the endpoint runs. When a publish still finds the topic missing, it throws, and recoverability retries it.
+
+With installers disabled, or when `ThrowOnMissingTopicWhenPublishing` is set, the dispatcher does not create topics. A publish to a missing topic then logs a warning and is skipped, or throws when `ThrowOnMissingTopicWhenPublishing` is set.
 
 Subscribing to an event creates the endpoint's subscription on the event topic when it does not exist, whether or not installers are enabled. NServiceBus core does not treat subscriptions as part of installers; see its [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#subscriptions). The transport reads the subscription first and creates it only when Pub/Sub reports that it does not exist. A subscription that deployment created therefore works without the permission to create subscriptions, because Pub/Sub checks that permission before it checks whether the subscription exists.
 
@@ -97,7 +101,7 @@ Subscribing and receiving need these permissions, whether or not installers are 
 - `pubsub.subscriptions.consume` on each subscription the endpoint receives from
 - `pubsub.subscriptions.create` on the project and `pubsub.topics.attachSubscription` on the event topic, to create an event subscription that does not exist
 
-With installers enabled, subscribing also needs `pubsub.topics.create` on the project to create the shared event topic. The transport attempts topic creation even when the topic already exists.
+With installers enabled, publishing and subscribing also need `pubsub.topics.get` on each event topic. They need `pubsub.topics.create` on the project only for an event topic that does not exist yet, because the transport reads the topic first and creates it only when Pub/Sub reports that it does not exist.
 
 The Pub/Sub Subscriber role (`roles/pubsub.subscriber`) grants `consume` and `attachSubscription`. The Pub/Sub Viewer role (`roles/pubsub.viewer`) grants `get` and `list`. Of the predefined Pub/Sub roles, only Pub/Sub Editor and Pub/Sub Admin grant `pubsub.subscriptions.create`. See [Pub/Sub roles and permissions](https://cloud.google.com/iam/docs/roles-permissions/pubsub) and [Pub/Sub access control](https://cloud.google.com/pubsub/docs/access-control).
 
