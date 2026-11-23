@@ -42,7 +42,7 @@ This was the behavior before this decision, and publishing needs no topic permis
 
 ### Always call `CreateTopic` and ignore `AlreadyExists`
 
-Installers create queue topics this way, and it saves the read. It is rejected because Pub/Sub checks `pubsub.topics.create` before it reports `AlreadyExists`. Publishing to a topic that deployment created would then need that permission, which a send-only endpoint does not otherwise need. On 2026-11-20, an identity with `pubsub.topics.get` and `pubsub.topics.publish` on an existing topic, but without `pubsub.topics.create`, got `PERMISSION_DENIED` from `CreateTopic` on that topic, while `GetTopic` and `Publish` succeeded.
+Installers create queue topics this way, and it saves the read. It is rejected because Pub/Sub checks `pubsub.topics.create` before it reports `AlreadyExists`. Publishing to a topic that deployment created would then need that permission, which a send-only endpoint does not otherwise need. On 2026-11-20, an identity with `pubsub.topics.get` and `pubsub.topics.publish` on an existing topic, but without `pubsub.topics.create`, got `PERMISSION_DENIED` from `CreateTopic` on that topic, while `GetTopic` and `Publish` succeeded. This matches [AIP-211](https://google.aip.dev/211), the API design standard Google Cloud services including Pub/Sub are built to: a service checks authorization before validating or acting on a request, and a failed check returns `PERMISSION_DENIED` without revealing whether the resource exists. The ordering is not called out in Pub/Sub's reference docs, but it follows from a documented, cross-API rule rather than from this one measurement alone.
 
 ### Create the topic when building its `PublisherClient`
 
