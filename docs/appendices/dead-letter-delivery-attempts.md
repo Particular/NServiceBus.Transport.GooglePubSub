@@ -1,6 +1,6 @@
 # Dead-letter delivery attempt measurements
 
-[Honor a dead-letter topic configured on a subscription](../decisions/2026-11-18-dead-letter-topic.md) relies on how Pub/Sub counts `delivery_attempt` and when it forwards a message to the dead-letter topic.
+[Honor a dead-letter topic configured on a subscription](../decisions/2026-11-18-dead-letter-topic.md) and [Move messages the receiver cannot read](../decisions/2026-11-18-unreadable-messages.md) rely on how Pub/Sub counts `delivery_attempt` and when it forwards a message to the dead-letter topic.
 
 Measurements were taken against real Google Cloud Pub/Sub on November 23, 2026.
 
