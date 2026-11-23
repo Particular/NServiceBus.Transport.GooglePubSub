@@ -43,19 +43,60 @@ public sealed class GooglePubSubTransportOptions
     /// uses the client default (100 messages). Raising the value increases throughput at the cost
     /// of higher per-message latency.
     /// </summary>
-    public long? MaxOutstandingMessages { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">For values less than 1 or greater than 1,000.</exception>
+    public long? MaxOutstandingMessages
+    {
+        get;
+        set
+        {
+            if (value is { } count)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(count, 1, nameof(MaxOutstandingMessages));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 1_000, nameof(MaxOutstandingMessages));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Maximum total byte size of messages accumulated before a Pub/Sub Publish RPC is sent.
     /// <c>null</c> uses the client default (1 MB).
     /// </summary>
-    public long? MaxOutstandingBytes { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">For values less than 1 or greater than 10,000,000.</exception>
+    public long? MaxOutstandingBytes
+    {
+        get;
+        set
+        {
+            if (value is { } bytes)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1, nameof(MaxOutstandingBytes));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(bytes, 10_000_000, nameof(MaxOutstandingBytes));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Maximum time to wait before flushing a partial publish batch. <c>null</c> uses the client
     /// default (10 ms). Lowering the value reduces per-message latency at the cost of throughput.
     /// </summary>
-    public TimeSpan? PublishDelay { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">For a time span that is not greater than <see cref="TimeSpan.Zero"/>.</exception>
+    public TimeSpan? PublishDelay
+    {
+        get;
+        set
+        {
+            if (value is { } delay)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(delay, TimeSpan.Zero, nameof(PublishDelay));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Rethrows the underlying exception when an event destination does not exist, and stops the

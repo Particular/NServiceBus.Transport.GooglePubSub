@@ -226,6 +226,60 @@ public class GooglePubSubTransportTests
         Assert.That(options.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(12)));
     }
 
+    [TestCase(0L)]
+    [TestCase(-1L)]
+    public void MaxOutstandingMessages_LessThanOne_Throws(long count) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { MaxOutstandingMessages = count });
+
+    [Test]
+    public void MaxOutstandingMessages_GreaterThanOneThousand_Throws() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { MaxOutstandingMessages = 1_001 });
+
+    [TestCase(1L)]
+    [TestCase(1_000L)]
+    public void MaxOutstandingMessages_WithinRange_IsAllowed(long count)
+    {
+        var options = new GooglePubSubTransportOptions { MaxOutstandingMessages = count };
+
+        Assert.That(options.MaxOutstandingMessages, Is.EqualTo(count));
+    }
+
+    [TestCase(0L)]
+    [TestCase(-1L)]
+    public void MaxOutstandingBytes_LessThanOne_Throws(long bytes) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { MaxOutstandingBytes = bytes });
+
+    [Test]
+    public void MaxOutstandingBytes_GreaterThanTenMillion_Throws() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { MaxOutstandingBytes = 10_000_001 });
+
+    [TestCase(1L)]
+    [TestCase(10_000_000L)]
+    public void MaxOutstandingBytes_WithinRange_IsAllowed(long bytes)
+    {
+        var options = new GooglePubSubTransportOptions { MaxOutstandingBytes = bytes };
+
+        Assert.That(options.MaxOutstandingBytes, Is.EqualTo(bytes));
+    }
+
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void PublishDelay_NotPositive_Throws(int seconds) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { PublishDelay = TimeSpan.FromSeconds(seconds) });
+
+    [Test]
+    public void PublishDelay_Positive_IsAllowed()
+    {
+        var options = new GooglePubSubTransportOptions { PublishDelay = TimeSpan.FromMilliseconds(1) };
+
+        Assert.That(options.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(1)));
+    }
+
     static void AssertDefaults(GooglePubSubTransportSettings settings, string expectedProjectId = "default-project") =>
         Assert.Multiple(() =>
         {

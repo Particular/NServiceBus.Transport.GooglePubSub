@@ -215,8 +215,14 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
         serviceProvider!.GetService(typeof(IEnumerable<GrpcAdapter>)) is IEnumerable<GrpcAdapter> adapters
         && adapters.Any(adapter => adapter is GrpcNetClientAdapter or GrpcCoreAdapter);
 
+    // A null threshold here does not mean "use the client default": PublisherClient treats a null
+    // count or byte threshold as the API maximum, and a null delay as no flush timer at all. Setting
+    // only one of the three options therefore has to fill in the other two from the client default.
     BatchingSettings? BuildBatchingSettings() =>
         settings.MaxOutstandingMessages.HasValue || settings.MaxOutstandingBytes.HasValue || settings.PublishDelay.HasValue
-            ? new BatchingSettings(settings.MaxOutstandingMessages, settings.MaxOutstandingBytes, settings.PublishDelay)
+            ? new BatchingSettings(
+                settings.MaxOutstandingMessages ?? PublisherClient.DefaultBatchingSettings.ElementCountThreshold,
+                settings.MaxOutstandingBytes ?? PublisherClient.DefaultBatchingSettings.ByteCountThreshold,
+                settings.PublishDelay ?? PublisherClient.DefaultBatchingSettings.DelayThreshold)
             : null;
 }
