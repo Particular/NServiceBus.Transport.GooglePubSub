@@ -128,7 +128,7 @@ sealed partial class SubscriptionPump
             {
                 return;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex)
             {
                 if (health.WasHealthy)
                 {
