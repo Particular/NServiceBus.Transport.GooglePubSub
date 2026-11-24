@@ -39,6 +39,7 @@ public class SubscriptionPumpTests
             Assert.That(request.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
             Assert.That(request.MaxOutstandingMessages, Is.EqualTo(3));
             Assert.That(request.ClientId, Is.Not.Empty);
+            Assert.That(request.ProtocolVersion, Is.EqualTo(1));
         });
 
         await pump.Stop().ConfigureAwait(false);
@@ -138,7 +139,6 @@ public class SubscriptionPumpTests
         pump.Start();
         await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-        // Simulates Pub/Sub's periodic close of a StreamingPull connection.
         firstStream.Responses.Writer.TryComplete();
 
         var secondRequest = await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -201,6 +201,52 @@ public class SubscriptionPumpTests
             Assert.That(logger.Information, Has.Some.Contains("healthy"));
             Assert.That(logger.Warnings, Is.Empty);
         });
+    }
+
+    [Test]
+    public async Task OpenStream_SendsEmptyKeepAliveRequests()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var pump = CreatePump(client, maxConcurrency: 1, keepAliveInterval: TimeSpan.FromMilliseconds(50));
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var firstKeepAlive = await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        var secondKeepAlive = await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(firstKeepAlive, Is.EqualTo(new StreamingPullRequest()));
+            Assert.That(secondKeepAlive, Is.EqualTo(new StreamingPullRequest()));
+        });
+    }
+
+    [Test]
+    public async Task KeepAliveReply_MakesStreamHealthy()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var logger = new CapturingLogger();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Pub/Sub answers a keepalive with a response that carries no messages.
+        await firstStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        // Tighter than the 1-second backoff an unhealthy stream would wait.
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(logger.Warnings, Is.Empty);
     }
 
     [Test]
@@ -489,12 +535,13 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
-            criticalErrorThreshold: criticalErrorThreshold);
+            criticalErrorThreshold: criticalErrorThreshold,
+            keepAliveInterval: keepAliveInterval);
 
     sealed class FakeStream
     {

@@ -24,10 +24,13 @@ sealed partial class SubscriptionPump
     static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
     static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(30);
 
-    // Not confirmed against Pub/Sub: a floor for a stream that delivers nothing before it ends, long
-    // enough that a real connection failure (auth, DNS, network) would already have surfaced. See
-    // docs/decisions/2026-10-20-streaming-pull.md.
+    // Keepalive replies make a working stream healthy long before this; the threshold only covers a
+    // stream that receives nothing. See docs/decisions/2026-10-20-streaming-pull.md.
     static readonly TimeSpan HealthyStreamThreshold = TimeSpan.FromSeconds(60);
+
+    // Matches Google's SubscriberClient. See docs/decisions/2026-10-20-streaming-pull.md.
+    static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(30);
+    const long KeepAliveProtocolVersion = 1;
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
 
@@ -37,6 +40,7 @@ sealed partial class SubscriptionPump
     readonly MessageProcessor processor;
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
+    readonly TimeSpan keepAliveInterval;
     readonly ConnectionCircuitBreaker circuitBreaker;
 
     // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
@@ -56,7 +60,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -65,6 +69,7 @@ sealed partial class SubscriptionPump
         this.processor = processor;
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
+        this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, criticalErrorThreshold);
     }
 
@@ -166,32 +171,65 @@ sealed partial class SubscriptionPump
         }
     }
 
-    // Returns normally when Pub/Sub closes the stream cleanly; the caller reconnects without backoff.
+    // Returns normally when the response stream ends cleanly; the caller reconnects without backoff.
     // An exception after the stream becomes healthy is treated the same way; see PullMessages.
     async Task RunStream(StreamHealth health, CancellationToken cancellationToken)
     {
         using var stream = client.StreamingPull(CallSettings.FromCancellationToken(cancellationToken));
 
-        // The only request written to the stream. Completion and renewal use unary RPCs; see
+        // Completion and renewal use unary RPCs, so only this request and keepalives go on the stream; see
         // docs/decisions/2026-10-20-streaming-pull.md.
         await stream.WriteAsync(new StreamingPullRequest
         {
             SubscriptionAsSubscriptionName = subscriptionName,
             StreamAckDeadlineSeconds = LeaseExtensionSeconds,
             ClientId = clientId,
-            MaxOutstandingMessages = maxConcurrency
+            MaxOutstandingMessages = maxConcurrency,
+            ProtocolVersion = KeepAliveProtocolVersion
         }).ConfigureAwait(false);
 
-        await foreach (var response in stream.GetResponseStream().WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            health.MarkResponseReceived();
+        // Starts only after the initial write completes, because a gRPC stream allows one write at a time.
+        using var keepAliveCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var keepAlive = SendKeepAlives(stream, keepAliveCancellation.Token);
 
-            foreach (var receivedMessage in response.ReceivedMessages)
+        try
+        {
+            await foreach (var response in stream.GetResponseStream().WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                // Tracked from receipt, so a message waiting for a concurrency slot still has its lease renewed.
-                leases[receivedMessage.AckId] = new Lease(receivedMessage.Message.MessageId, DateTimeOffset.UtcNow);
-                StartProcessing(receivedMessage);
+                health.MarkResponseReceived();
+
+                foreach (var receivedMessage in response.ReceivedMessages)
+                {
+                    // Tracked from receipt, so a message waiting for a concurrency slot still has its lease renewed.
+                    leases[receivedMessage.AckId] = new Lease(receivedMessage.Message.MessageId, DateTimeOffset.UtcNow);
+                    StartProcessing(receivedMessage);
+                }
             }
+        }
+        finally
+        {
+            await keepAliveCancellation.CancelAsync().ConfigureAwait(false);
+            await keepAlive.ConfigureAwait(false);
+        }
+    }
+
+    // A failed write means the stream is broken, and reading the response stream reports that failure.
+    async Task SendKeepAlives(SubscriberServiceApiClient.StreamingPullStream stream, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(keepAliveInterval, cancellationToken).ConfigureAwait(false);
+                await stream.WriteAsync(new StreamingPullRequest()).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            LogKeepAliveFailed(logger, ex, subscriptionName.SubscriptionId);
         }
     }
 
@@ -448,6 +486,9 @@ sealed partial class SubscriptionPump
 
     [LoggerMessage(LogLevel.Error, "The StreamingPull connection to subscription '{SubscriptionId}' failed with a status that will not recover on its own. Reconnecting in {Backoff}.")]
     static partial void LogStreamFailedUnrecoverably(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
+
+    [LoggerMessage(LogLevel.Debug, "Sending a keepalive on the StreamingPull connection to subscription '{SubscriptionId}' failed.")]
+    static partial void LogKeepAliveFailed(ILogger logger, Exception exception, string subscriptionId);
 
     [LoggerMessage(LogLevel.Information, "The StreamingPull connection to subscription '{SubscriptionId}' ended after becoming healthy, most likely Pub/Sub's periodic close. Reconnecting.")]
     static partial void LogStreamEndedAfterBecomingHealthy(ILogger logger, Exception exception, string subscriptionId);
