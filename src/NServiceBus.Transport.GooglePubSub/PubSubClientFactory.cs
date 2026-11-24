@@ -138,12 +138,25 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
     {
         var builder = new SubscriberServiceApiClientBuilder
         {
-            EmulatorDetection = settings.EmulatorDetection
+            EmulatorDetection = settings.EmulatorDetection,
+            Settings = BuildSubscriberApiSettings()
         };
         ApplyCommonTransportSettings(builder);
         var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
         TrackOwnedChannel(builder.LastCreatedChannel);
         return client;
+    }
+
+    // Matches the client library's current default (30 minutes) explicitly, so a future library change
+    // to that default cannot silently change when SubscriptionPump must tell a healthy periodic close
+    // from a real failure. See docs/decisions/2026-10-20-streaming-pull.md.
+    static readonly TimeSpan StreamingPullExpiration = TimeSpan.FromMinutes(30);
+
+    static SubscriberServiceApiSettings BuildSubscriberApiSettings()
+    {
+        var apiSettings = SubscriberServiceApiSettings.GetDefault();
+        apiSettings.StreamingPullSettings = CallSettings.FromExpiration(Expiration.FromTimeout(StreamingPullExpiration));
+        return apiSettings;
     }
 
     // GAX sets LastCreatedChannel only for channels it creates for this builder. Pooled channels are

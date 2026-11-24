@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -14,6 +15,7 @@ using Google.Api.Gax.Grpc;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Grpc.Core;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -143,6 +145,62 @@ public class SubscriptionPumpTests
         Assert.That(secondRequest.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
 
         await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task UnhealthyStream_FailsWithoutDeliveringAnything_BacksOffAndLogsWarning()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var logger = new CapturingLogger();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger);
+
+        var elapsed = Stopwatch.StartNew();
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(elapsed.Elapsed, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(800)),
+                "A stream that never delivered anything should back off before reconnecting.");
+            Assert.That(logger.Warnings, Has.Some.Contains("failed"));
+        });
+    }
+
+    [Test]
+    public async Task HealthyStream_EndsWithException_ReconnectsImmediatelyAndLogsInformation()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var logger = new CapturingLogger();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await firstStream.Responses.Writer.WriteAsync(Response("ack-1", "message-1")).ConfigureAwait(false);
+        await firstStream.ResponseRead(1).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        // Tighter than the 1-second backoff a non-reset would wait, so a regression fails this, not just times out slowly.
+        var secondRequest = await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(secondRequest.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
+            Assert.That(logger.Information, Has.Some.Contains("healthy"));
+            Assert.That(logger.Warnings, Is.Empty);
+        });
     }
 
     [Test]
@@ -316,10 +374,10 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance),
-            NullLogger.Instance);
+            logger ?? NullLogger.Instance);
 
     sealed class FakeStream
     {

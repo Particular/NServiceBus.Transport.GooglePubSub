@@ -23,6 +23,11 @@ sealed partial class SubscriptionPump
     static readonly TimeSpan LeaseRenewalMargin = TimeSpan.FromSeconds(30);
     static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
     static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(30);
+
+    // Not confirmed against Pub/Sub: a floor for a stream that delivers nothing before it ends, long
+    // enough that a real connection failure (auth, DNS, network) would already have surfaced. See
+    // docs/decisions/2026-10-20-streaming-pull.md.
+    static readonly TimeSpan HealthyStreamThreshold = TimeSpan.FromSeconds(60);
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
 
@@ -97,9 +102,10 @@ sealed partial class SubscriptionPump
 
         while (!cancellationToken.IsCancellationRequested)
         {
+            var health = new StreamHealth();
             try
             {
-                await RunStream(cancellationToken).ConfigureAwait(false);
+                await RunStream(health, cancellationToken).ConfigureAwait(false);
                 backoff = TimeSpan.Zero;
             }
             catch (Exception ex) when (IsCancellation(ex, cancellationToken))
@@ -108,8 +114,18 @@ sealed partial class SubscriptionPump
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxReconnectBackoff.Ticks));
-                LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
+                if (health.WasHealthy)
+                {
+                    // Google's client resets its retry state the same way: on anything the stream
+                    // delivers, not on a specific close status. See docs/decisions/2026-10-20-streaming-pull.md.
+                    backoff = TimeSpan.Zero;
+                    LogStreamEndedAfterBecomingHealthy(logger, ex, subscriptionName.SubscriptionId);
+                }
+                else
+                {
+                    backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxReconnectBackoff.Ticks));
+                    LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
+                }
 
                 try
                 {
@@ -123,8 +139,9 @@ sealed partial class SubscriptionPump
         }
     }
 
-    // Returns normally when Pub/Sub closes the stream periodically; the caller reconnects without backoff.
-    async Task RunStream(CancellationToken cancellationToken)
+    // Returns normally when Pub/Sub closes the stream cleanly; the caller reconnects without backoff.
+    // An exception after the stream becomes healthy is treated the same way; see PullMessages.
+    async Task RunStream(StreamHealth health, CancellationToken cancellationToken)
     {
         using var stream = client.StreamingPull(CallSettings.FromCancellationToken(cancellationToken));
 
@@ -140,6 +157,8 @@ sealed partial class SubscriptionPump
 
         await foreach (var response in stream.GetResponseStream().WithCancellation(cancellationToken).ConfigureAwait(false))
         {
+            health.MarkResponseReceived();
+
             foreach (var receivedMessage in response.ReceivedMessages)
             {
                 // Tracked from receipt, so a message waiting for a concurrency slot still has its lease renewed.
@@ -336,6 +355,19 @@ sealed partial class SubscriptionPump
     static bool IsCancellation(Exception exception, CancellationToken cancellationToken) =>
         cancellationToken.IsCancellationRequested && exception is OperationCanceledException or RpcException { StatusCode: StatusCode.Cancelled };
 
+    // A stream counts as healthy once it delivers a response, or stays open past HealthyStreamThreshold
+    // even with none - an idle subscription's stream is still recycled on Pub/Sub's own schedule.
+    sealed class StreamHealth
+    {
+        readonly DateTimeOffset opened = DateTimeOffset.UtcNow;
+
+        public bool ReceivedResponse { get; private set; }
+
+        public void MarkResponseReceived() => ReceivedResponse = true;
+
+        public bool WasHealthy => ReceivedResponse || DateTimeOffset.UtcNow - opened >= HealthyStreamThreshold;
+    }
+
     sealed class Lease(string messageId, DateTimeOffset receivedAt)
     {
         public string MessageId { get; } = messageId;
@@ -349,6 +381,9 @@ sealed partial class SubscriptionPump
 
     [LoggerMessage(LogLevel.Warning, "The StreamingPull connection to subscription '{SubscriptionId}' failed. Reconnecting in {Backoff}.")]
     static partial void LogStreamFailed(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
+
+    [LoggerMessage(LogLevel.Information, "The StreamingPull connection to subscription '{SubscriptionId}' ended after becoming healthy, most likely Pub/Sub's periodic close. Reconnecting.")]
+    static partial void LogStreamEndedAfterBecomingHealthy(ILogger logger, Exception exception, string subscriptionId);
 
     [LoggerMessage(LogLevel.Error, "Processing message '{MessageId}' from subscription '{SubscriptionId}' failed unexpectedly. The message will be redelivered.")]
     static partial void LogProcessingFailed(ILogger logger, Exception exception, string messageId, string subscriptionId);
