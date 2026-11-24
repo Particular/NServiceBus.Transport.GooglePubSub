@@ -81,3 +81,21 @@ The transport could publish a message it cannot read, or every message core move
 ### Configure the dead-letter topic through the transport
 
 A transport option could create the dead-letter topic and set the policy on the subscriptions the installer creates. Rejected for now because granting roles to Pub/Sub's service account needs IAM permissions that endpoints usually lack, and the installer does not change existing subscriptions, so the option would not apply to most existing deployments.
+
+## Open questions
+
+### Forward to the error queue's topic and convert the dead-letter attributes to fault headers
+
+Users could set the error queue's topic as the dead-letter topic, so that messages Pub/Sub forwards appear in ServicePulse instead of in a topic that someone must monitor separately. ServiceControl reads the error queue through this transport's receiver and rejects a message without `NServiceBus.FailedQ` as a failed import (`FailedMessageFactory` in [ServiceControl](https://github.com/Particular/ServiceControl)), and Pub/Sub adds no NServiceBus fault headers when it forwards.
+
+The Azure Service Bus transport solves the same problem. Its `AutoForwardDeadLetteredMessagesToErrorQueue` option makes the installer set `ForwardDeadLetteredMessagesTo` to the error queue on each receive queue, and its header mapping adds missing fault headers from the native dead-letter properties: `DeadLetterSource` becomes `NServiceBus.FailedQ`, `DeadLetterReason` becomes `NServiceBus.ExceptionInfo.ExceptionType`, and `DeadLetterErrorDescription` becomes `NServiceBus.ExceptionInfo.Message` ([NServiceBus.Transport.AzureServiceBus#1401](https://github.com/Particular/NServiceBus.Transport.AzureServiceBus/pull/1401)).
+
+`PubSubMessageMapper.FromPubsubMessage` could do the same when it receives a message with the `CloudPubSubDeadLetterSource*` attributes. It differs from Azure Service Bus as follows:
+
+- `NServiceBus.FailedQ` would come from `CloudPubSubDeadLetterSourceSubscription`. For a queue, the subscription ID is the queue address. For an event subscription, the ID is per endpoint and event type, so a retry from ServicePulse would publish to a topic that does not exist. The mapper would have to translate the subscription ID to the endpoint's input queue.
+- Pub/Sub has no forwarding reason or description for pull subscriptions; `CloudPubSubDeadLetterSourceDeliveryErrorMessage` exists only for export subscriptions. The exception type and message would be fixed text, built from `CloudPubSubDeadLetterSourceDeliveryCount`.
+- A message the receiver cannot read, see [#55](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/55), fails in the mapper before the conversion runs, so ServiceControl could not read it from the error queue either. Such messages would need a separate dead-letter topic or handling in the mapper.
+- Azure Service Bus forwards without extra permissions. Pub/Sub forwards only when its service account has the publisher role on the error queue's topic and the subscriber role on each source subscription. An installer option like `AutoForwardDeadLetteredMessagesToErrorQueue` would either need IAM permissions that endpoints usually lack, or leave the roles to deployment; see [Configure the dead-letter topic through the transport](#configure-the-dead-letter-topic-through-the-transport).
+
+Under this decision, failing messages reach the error queue with fault headers before Pub/Sub forwards them, so the forwarded messages are unreadable messages and messages whose last attempt was used up by a stop, an expiry at the lease renewal cap, or a failed acknowledgment. The question is whether showing those in ServicePulse is worth the conversion and the event subscription mapping.
+
