@@ -8,7 +8,7 @@ Measurements were taken against real Google Cloud Pub/Sub on November 23, 2026.
 
 The experiment used the Pub/Sub REST API with unary `Pull`, `ModifyAckDeadline`, and `Acknowledge`. It did not use `StreamingPull`, which the transport receives with. One subscriber pulled from the subscription at a time.
 
-The source subscription had a 10-second ack deadline and a dead-letter policy with `MaxDeliveryAttempts` of 5. A second subscription was attached to the dead-letter topic. Pub/Sub's service account, `service-{project-number}@gcp-sa-pubsub.iam.gserviceaccount.com`, had `roles/pubsub.serviceAgent` on the project and no other roles.
+The source subscription had a 10-second ack deadline and a dead-letter policy with `MaxDeliveryAttempts` of 5. A second subscription was attached to the dead-letter topic. Pub/Sub's service account had `roles/pubsub.serviceAgent` on the project and no other roles.
 
 1. Without dead-letter roles: publish one message, then pull and nack it eight times.
 2. Grant the service account `roles/pubsub.publisher` on the dead-letter topic and `roles/pubsub.subscriber` on the source subscription, and wait 120 seconds.
