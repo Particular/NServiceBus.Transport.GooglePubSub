@@ -119,11 +119,14 @@ public sealed class GooglePubSubTransportOptions
     public string? ServiceEndpoint { get; set; }
 
     /// <summary>
-    /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default
-    /// is <see cref="EmulatorDetection.EmulatorOrProduction"/>, which checks
-    /// <c>PUBSUB_EMULATOR_HOST</c> and connects to the emulator when it is set.
+    /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default is
+    /// <see cref="EmulatorDetection.ProductionOnly"/>, which always connects to the real service and
+    /// ignores <c>PUBSUB_EMULATOR_HOST</c>. Set this to <see cref="EmulatorDetection.EmulatorOrProduction"/>
+    /// or <see cref="EmulatorDetection.EmulatorOnly"/> to use the emulator for local development or
+    /// testing; the transport then logs a warning at startup whenever <c>PUBSUB_EMULATOR_HOST</c> is
+    /// set, since connecting to the emulator sends every call to an unauthenticated, unencrypted endpoint.
     /// </summary>
-    public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.EmulatorOrProduction;
+    public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.ProductionOnly;
 
     /// <summary>
     /// Maximum total duration the transport keeps extending a received message's ack deadline while

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using AcceptanceTesting.Customization;
 using AcceptanceTesting.Support;
 using global::Transport.GooglePubSub;
+using Google.Api.Gax;
 using Routing;
 using Routing.NativePublishSubscribe;
 using Sagas;
@@ -25,7 +26,8 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
             throw new InvalidOperationException("envvar GOOGLE_CLOUD_PROJECT not set");
         }
 
-        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, ResourceNamePrefix = ResourceNamePrefix });
+        // Opts in to PUBSUB_EMULATOR_HOST, since a local/CI run may point these tests at the emulator.
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, ResourceNamePrefix = ResourceNamePrefix, EmulatorDetection = EmulatorDetection.EmulatorOrProduction });
 
         ApplyMappingsToSupportMultipleInheritance(endpointName, transport.Topology);
 

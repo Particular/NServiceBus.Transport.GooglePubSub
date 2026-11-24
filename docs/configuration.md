@@ -29,7 +29,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `ProjectId` | `null` | Identifies the project containing the Pub/Sub resources; initialization discovers it when empty. |
 | `ResourceNamePrefix` | `null` | Prepended to every queue, topic, and subscription name the transport generates by default, including default event topics. Lets multiple deployments share one Pub/Sub project without colliding. Explicit `Topology.PublishTo`/`SubscribeTo` topic ids are used as given. |
 | `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. |
-| `EmulatorDetection` | `EmulatorOrProduction` | Selects the emulator when `PUBSUB_EMULATOR_HOST` is set, or production otherwise. |
+| `EmulatorDetection` | `ProductionOnly` | Always connects to the real service, ignoring `PUBSUB_EMULATOR_HOST`. Set to `EmulatorOrProduction` or `EmulatorOnly` to use the emulator; the transport then logs a warning at startup whenever `PUBSUB_EMULATOR_HOST` is set, since the emulator endpoint is unauthenticated and unencrypted. |
 | `PublishBatchMaxMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
 | `PublishBatchMaxBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
 | `PublishBatchDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
@@ -83,7 +83,7 @@ A service endpoint is a network address (host:port) that a gRPC client connects 
 | **gRPC adapter** | Which underlying gRPC implementation builds the connection | `builder.GrpcAdapter`; see [Credentials and client customization](#credentials-and-client-customization) below |
 | **Channel** | The live network connection(s) to the service endpoint, built by the chosen adapter using those credentials. Multiplexes many concurrent RPC calls | `ChannelBase` / `Grpc.Net.Client.GrpcChannel`; tracked via `builder.LastCreatedChannel` and `PubSubClientFactory.ownedAdminChannels` for the clients this factory owns |
 | **Client** | The generated, strongly-typed API surface that issues RPCs over a channel | `PublisherServiceApiClient` / `SubscriberServiceApiClient` (topic/subscription **administration**); `PublisherClient` (**publish**); `SubscriberServiceApiClient` (**receive**) |
-| **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection` (default `EmulatorOrProduction`, checks `PUBSUB_EMULATOR_HOST`) |
+| **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection` (default `ProductionOnly`; set to `EmulatorOrProduction` or `EmulatorOnly` to check `PUBSUB_EMULATOR_HOST`) |
 
 A `ClientBuilderBase<TClient>` is what ties these inputs together. Given a service endpoint, a gRPC adapter, credentials, and the emulator-detection policy, building it produces both a channel (the live connection) and a client (the typed wrapper bound to that channel):
 

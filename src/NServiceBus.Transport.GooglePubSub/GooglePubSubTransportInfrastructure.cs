@@ -6,13 +6,14 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
+sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructure
 {
     readonly HostSettings hostSettings;
     readonly GooglePubSubTransportSettings settings;
@@ -37,6 +38,14 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
         // Raw-mode hosts may provide no service provider or one without logging. See docs/logging.md.
         var loggerFactory = serviceProvider?.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
+
+        // A stray PUBSUB_EMULATOR_HOST would otherwise silently send every call to an unauthenticated,
+        // unencrypted endpoint. ProductionOnly ignores it and needs no warning.
+        if (settings.EmulatorDetection != EmulatorDetection.ProductionOnly
+            && Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST") is { Length: > 0 } emulatorHost)
+        {
+            LogUsingEmulator(loggerFactory.CreateLogger<GooglePubSubTransportInfrastructure>(), emulatorHost);
+        }
 
         dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, hostSettings.SetupInfrastructure, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
         Dispatcher = dispatcher;
@@ -164,4 +173,7 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         PubSubResourceName.Validate(transportAddress);
         return transportAddress;
     }
+
+    [LoggerMessage(LogLevel.Warning, "PUBSUB_EMULATOR_HOST is set to '{EmulatorHost}'. This endpoint is connecting to the Pub/Sub emulator, not the real service.")]
+    static partial void LogUsingEmulator(ILogger logger, string emulatorHost);
 }
