@@ -79,8 +79,6 @@ The transport could publish a message it cannot read, or every message core move
 
 A transport option could create the dead-letter topic and set the policy on the subscriptions the installer creates. Rejected for now because granting roles to Pub/Sub's service account needs IAM permissions that endpoints usually lack, and the installer does not change existing subscriptions, so the option would not apply to most existing deployments.
 
-## Open questions
-
 ### Forward to the error queue's topic and convert the dead-letter attributes to fault headers
 
 Users could set the error queue's topic as the dead-letter topic, so that messages Pub/Sub forwards appear in ServicePulse instead of in a topic that someone must monitor separately. ServiceControl reads the error queue through this transport's receiver and rejects a message without `NServiceBus.FailedQ` as a failed import (`FailedMessageFactory` in [ServiceControl](https://github.com/Particular/ServiceControl)), and Pub/Sub adds no NServiceBus fault headers when it forwards.
@@ -92,5 +90,4 @@ Users could set the error queue's topic as the dead-letter topic, so that messag
 - A message the receiver cannot read, see [#55](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/55), fails in the mapper before the conversion runs, so ServiceControl could not read it from the error queue either. Such messages would need a separate dead-letter topic or handling in the mapper.
 - Pub/Sub forwards only when its service account has the publisher role on the error queue's topic and the subscriber role on each source subscription. An installer option that sets the error queue's topic as the dead-letter topic would either need IAM permissions that endpoints usually lack, or leave the roles to deployment; see [Configure the dead-letter topic through the transport](#configure-the-dead-letter-topic-through-the-transport).
 
-Under this decision, failing messages reach the error queue with fault headers before Pub/Sub forwards them, so the forwarded messages are those whose last attempt was used up by a stop, an expiry at the lease renewal cap, or a failed acknowledgment, and messages the receiver cannot read if [#55](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/55) sends them to the dead-letter topic. The question is whether showing those in ServicePulse is worth the conversion and the event subscription mapping.
-
+Rejected because, under this decision, failing messages reach the error queue with fault headers before Pub/Sub forwards them. The only forwarded messages are those whose last attempt was used up by a stop, an expiry at the lease renewal cap, or a failed acknowledgment, and messages the receiver cannot read if [#55](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/55) sends them to the dead-letter topic. Showing those in ServicePulse does not justify the conversion, the event subscription mapping, and the roles on the error queue's topic.
