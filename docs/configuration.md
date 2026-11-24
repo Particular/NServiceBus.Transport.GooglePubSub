@@ -33,7 +33,6 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `PublishBatchMaxMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
 | `PublishBatchMaxBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
 | `PublishBatchDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
-| `ThrowOnMissingTopicWhenPublishing` | `false` | Throws for missing event topics instead of logging a warning and skipping the publish. Also stops the dispatcher from creating missing event topics when installers are enabled. With installers enabled and this setting off, the dispatcher creates missing topics and throws when a topic is still missing; see [Events](topology.md#events). |
 | `MaxAutoLeaseRenewalDuration` | `null` (60 minutes) | Caps how long the receiver keeps extending a received message's ack deadline while a handler is still running. Must be between zero (disables renewal) and 12 hours. |
 
 `Topology` remains a code-based configuration API on the transport. The [client-construction decision](decisions/2026-10-11-client-construction.md) explains why the transport owns clients and resolves credentials through dependency injection (DI).

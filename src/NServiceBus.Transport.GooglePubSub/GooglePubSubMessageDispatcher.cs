@@ -97,21 +97,21 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         var topicId = topology.GetPublishTopic(operation.MessageType);
         var destinationPublisher = GetPublisher(topicId);
 
-        if (setupInfrastructure && !settings.ThrowOnMissingTopicWhenPublishing)
+        if (setupInfrastructure)
         {
             await destinationPublisher.EnsureTopicExists(cancellationToken).ConfigureAwait(false);
         }
 
         var publisher = await destinationPublisher.GetClient(cancellationToken).ConfigureAwait(false);
 
-        // With installers enabled, a topic still missing here is an error, so the publish throws and recoverability retries it.
+        // A missing topic means provisioning is incomplete, so the publish throws. See docs/topology.md#events.
         try
         {
             await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
         }
-        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound && !setupInfrastructure && !settings.ThrowOnMissingTopicWhenPublishing)
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound && !setupInfrastructure)
         {
-            LogPublishSkippedMissingTopic(logger, ex, operation.MessageType.FullName, topicId);
+            throw new InvalidOperationException($"Cannot publish '{operation.MessageType.FullName}' because topic '{topicId}' does not exist in project '{settings.ProjectId}'. Installers are disabled, so publishing does not create topics. Enable installers, or create the topic during deployment.", ex);
         }
     }
 
@@ -120,7 +120,4 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
     [LoggerMessage(LogLevel.Warning, "Error shutting down a PublisherClient during transport shutdown.")]
     static partial void LogPublisherShutdownFailed(ILogger logger, Exception exception);
-
-    [LoggerMessage(LogLevel.Warning, "Skipping publish of message type '{MessageType}' to topic '{TopicId}' because the topic does not exist.")]
-    static partial void LogPublishSkippedMissingTopic(ILogger logger, Exception exception, string? messageType, string topicId);
 }

@@ -38,7 +38,6 @@ public class GooglePubSubTransport : TransportDefinition
             PublishBatchMaxMessages = options.PublishBatchMaxMessages,
             PublishBatchMaxBytes = options.PublishBatchMaxBytes,
             PublishBatchDelay = options.PublishBatchDelay,
-            ThrowOnMissingTopicWhenPublishing = options.ThrowOnMissingTopicWhenPublishing,
             ServiceEndpoint = options.ServiceEndpoint,
             EmulatorDetection = options.EmulatorDetection,
             MaxAutoLeaseRenewalDuration = options.MaxAutoLeaseRenewalDuration

@@ -104,7 +104,6 @@ public class GooglePubSubTransportTests
         options.PublishBatchMaxMessages = 10;
         options.PublishBatchMaxBytes = 1024;
         options.PublishBatchDelay = TimeSpan.FromSeconds(1);
-        options.ThrowOnMissingTopicWhenPublishing = false;
         options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
 
         AssertConfiguredSettings(await transport.CreateSettings().ConfigureAwait(false));
@@ -121,7 +120,6 @@ public class GooglePubSubTransportTests
         {
             ["ProjectId"] = "another-project",
             ["ResourceNamePrefix"] = "another-prefix-",
-            ["ThrowOnMissingTopicWhenPublishing"] = "false",
             ["ServiceEndpoint"] = "localhost:8085",
             ["EmulatorDetection"] = "EmulatorOnly",
             ["PublishBatchMaxMessages"] = "10",
@@ -163,7 +161,6 @@ public class GooglePubSubTransportTests
         options.PublishBatchMaxMessages = 10;
         options.PublishBatchMaxBytes = 1024;
         options.PublishBatchDelay = TimeSpan.FromSeconds(1);
-        options.ThrowOnMissingTopicWhenPublishing = false;
         options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
 
         var settings = await transport.CreateSettings().ConfigureAwait(false);
@@ -172,7 +169,6 @@ public class GooglePubSubTransportTests
         {
             Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
             Assert.That(settings.ResourceNamePrefix, Is.EqualTo("my-prefix-"));
-            Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
             Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
             Assert.That(settings.PublishBatchMaxMessages, Is.EqualTo(50));
@@ -286,8 +282,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.ProjectId, Is.EqualTo(expectedProjectId));
             Assert.That(settings.ResourceNamePrefix, Is.Null);
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
-            Assert.That(settings.ServiceEndpoint, Is.Null);
-            Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.False);
+            Assert.That(settings.ServiceEndpoint, Is.Null);           
             Assert.That(settings.PublishBatchMaxMessages, Is.Null);
             Assert.That(settings.PublishBatchMaxBytes, Is.Null);
             Assert.That(settings.PublishBatchDelay, Is.Null);
@@ -299,7 +294,6 @@ public class GooglePubSubTransportTests
         {
             Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
             Assert.That(settings.ResourceNamePrefix, Is.EqualTo("my-prefix-"));
-            Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
             Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
             Assert.That(settings.PublishBatchMaxMessages, Is.EqualTo(50));
@@ -312,7 +306,6 @@ public class GooglePubSubTransportTests
     {
         ["ProjectId"] = "my-project",
         ["ResourceNamePrefix"] = "my-prefix-",
-        ["ThrowOnMissingTopicWhenPublishing"] = "true",
         ["ServiceEndpoint"] = "pubsub.europe-west1.rep.googleapis.com",
         ["EmulatorDetection"] = "ProductionOnly",
         ["PublishBatchMaxMessages"] = "50",
