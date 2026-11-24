@@ -123,8 +123,10 @@ public sealed class GooglePubSubTransportOptions
     /// <see cref="EmulatorDetection.ProductionOnly"/>, which always connects to the real service and
     /// ignores <c>PUBSUB_EMULATOR_HOST</c>. Set this to <see cref="EmulatorDetection.EmulatorOrProduction"/>
     /// or <see cref="EmulatorDetection.EmulatorOnly"/> to use the emulator for local development or
-    /// testing; the transport then logs a warning at startup whenever <c>PUBSUB_EMULATOR_HOST</c> is
-    /// set, since connecting to the emulator sends every call to an unauthenticated, unencrypted endpoint.
+    /// testing. With <see cref="EmulatorDetection.EmulatorOrProduction"/>, the transport logs a warning
+    /// at startup whenever <c>PUBSUB_EMULATOR_HOST</c> is set, because the variable alone then sends every
+    /// call to an unauthenticated, unencrypted endpoint. With <see cref="EmulatorDetection.EmulatorOnly"/>,
+    /// it logs the emulator host at the information level.
     /// </summary>
     public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.ProductionOnly;
 

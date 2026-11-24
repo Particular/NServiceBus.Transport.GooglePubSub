@@ -39,12 +39,20 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
         // Raw-mode hosts may provide no service provider or one without logging. See docs/logging.md.
         var loggerFactory = serviceProvider?.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
 
-        // A stray PUBSUB_EMULATOR_HOST would otherwise silently send every call to an unauthenticated,
-        // unencrypted endpoint. ProductionOnly ignores it and needs no warning.
+        // Under EmulatorOrProduction, a stray PUBSUB_EMULATOR_HOST silently sends every call to an
+        // unauthenticated, unencrypted endpoint, so it warns. EmulatorOnly cannot switch silently.
         if (settings.EmulatorDetection != EmulatorDetection.ProductionOnly
             && Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST") is { Length: > 0 } emulatorHost)
         {
-            LogUsingEmulator(loggerFactory.CreateLogger<GooglePubSubTransportInfrastructure>(), emulatorHost);
+            var logger = loggerFactory.CreateLogger<GooglePubSubTransportInfrastructure>();
+            if (settings.EmulatorDetection == EmulatorDetection.EmulatorOnly)
+            {
+                LogUsingEmulator(logger, emulatorHost);
+            }
+            else
+            {
+                LogUsingEmulatorFromEnvironment(logger, emulatorHost);
+            }
         }
 
         dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, hostSettings.SetupInfrastructure, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
@@ -174,6 +182,9 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
         return transportAddress;
     }
 
-    [LoggerMessage(LogLevel.Warning, "PUBSUB_EMULATOR_HOST is set to '{EmulatorHost}'. This endpoint is connecting to the Pub/Sub emulator, not the real service.")]
+    [LoggerMessage(LogLevel.Information, "This endpoint is connecting to the Pub/Sub emulator at '{EmulatorHost}'.")]
     static partial void LogUsingEmulator(ILogger logger, string emulatorHost);
+
+    [LoggerMessage(LogLevel.Warning, "PUBSUB_EMULATOR_HOST is set to '{EmulatorHost}'. This endpoint is connecting to the Pub/Sub emulator, not the real service. Set EmulatorDetection to EmulatorOnly when this is intended.")]
+    static partial void LogUsingEmulatorFromEnvironment(ILogger logger, string emulatorHost);
 }

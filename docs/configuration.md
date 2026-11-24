@@ -29,7 +29,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `ProjectId` | `null` | Identifies the project containing the Pub/Sub resources; initialization discovers it when empty. |
 | `ResourceNamePrefix` | `null` | Prepended to every queue, topic, and subscription name the transport generates by default, including default event topics. Lets multiple deployments share one Pub/Sub project without colliding. Explicit `Topology.PublishTo`/`SubscribeTo` topic ids are used as given. |
 | `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. |
-| `EmulatorDetection` | `ProductionOnly` | Always connects to the real service, ignoring `PUBSUB_EMULATOR_HOST`. Set to `EmulatorOrProduction` or `EmulatorOnly` to use the emulator; the transport then logs a warning at startup whenever `PUBSUB_EMULATOR_HOST` is set, since the emulator endpoint is unauthenticated and unencrypted. |
+| `EmulatorDetection` | `ProductionOnly` | Always connects to the real service, ignoring `PUBSUB_EMULATOR_HOST`. Set to `EmulatorOrProduction` or `EmulatorOnly` to use the emulator. With `EmulatorOrProduction`, the transport logs a warning at startup whenever `PUBSUB_EMULATOR_HOST` is set, because the variable alone then sends every call to an unauthenticated, unencrypted endpoint. With `EmulatorOnly`, it logs the emulator host as information. |
 | `PublishBatchMaxMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
 | `PublishBatchMaxBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
 | `PublishBatchDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |

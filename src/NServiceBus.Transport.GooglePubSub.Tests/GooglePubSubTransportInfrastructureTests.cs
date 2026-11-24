@@ -95,6 +95,29 @@ public class GooglePubSubTransportInfrastructureTests
     }
 
     [Test]
+    public async Task Constructor_EmulatorHostSetAndEmulatorOnly_LogsInformationNotWarning()
+    {
+        var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
+        Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", "localhost:8085");
+        try
+        {
+            var logger = new CapturingLogger();
+            await CreateInfrastructure(resourceNamePrefix: null, CancellationToken.None,
+                emulatorDetection: EmulatorDetection.EmulatorOnly, logger: logger).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(logger.Information, Has.Some.Contains("localhost:8085"));
+                Assert.That(logger.Warnings, Is.Empty);
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", original);
+        }
+    }
+
+    [Test]
     public async Task Constructor_EmulatorHostSetButProductionOnly_DoesNotLogWarning()
     {
         var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
