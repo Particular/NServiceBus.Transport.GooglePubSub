@@ -23,7 +23,7 @@ The Azure Service Bus transport uses its native dead-letter queue for messages i
 
 ## Decision
 
-The transport supports a dead-letter topic that the user configures on a subscription. It does not create or change dead-letter policies. Immediate and delayed retries keep releasing the message to Pub/Sub, as they do today. When Pub/Sub would not deliver the message again, the transport moves it to the error queue instead of releasing it.
+The transport supports a dead-letter topic that the user configures on a subscription. It does not create or change dead-letter policies, and it does not create or check the dead-letter topic's subscription. The user who configures the dead-letter topic also sets up its subscription, following Google's setup and the topology documentation. Immediate and delayed retries keep releasing the message to Pub/Sub, as they do today. When Pub/Sub would not deliver the message again, the transport moves it to the error queue instead of releasing it.
 
 - When it reads a subscription before starting its pump, the receiver also reads `DeadLetterPolicy`. It already reads the subscription to configure retention.
 - A delivery is the last one when the subscription has a dead-letter policy and `delivery_attempt` is at least `MaxDeliveryAttempts`. `SubscriptionPump` passes `delivery_attempt` to `MessageProcessor`, which marks the last delivery in the `TransportTransaction`. The check uses "at least" rather than "equal", because without the roles Pub/Sub keeps delivering the message with higher counts; every such delivery is then a last delivery.
@@ -46,8 +46,13 @@ The transport supports a dead-letter topic that the user configures on a subscri
 - The startup threshold reads core's undocumented setting key for immediate retries, in addition to the delayed retry keys that `AckDeadlineDelayedRetry.ValidateConfiguration` already reads. `DelayedRetriesConfigurationOverMax_FailsAtStartup` guards those keys; a similar test guards the new one.
 - The receiver's design does not change. Immediate retries stay nacks, `RetryStateTracker` keeps the immediate failure count, and the scale-out imprecision noted in `MessageProcessor` remains for subscriptions without a dead-letter policy.
 - Messages in the dead-letter topic do not appear in ServicePulse. Users must attach a subscription to the dead-letter topic and monitor it; Pub/Sub loses messages published to a topic without subscriptions. The topology documentation states this.
+- Google's [dead-letter documentation](https://cloud.google.com/pubsub/docs/handling-failures) recommends no retention for the dead-letter topic, but its general settings apply, and the topology documentation recommends them:
+  - Set the dead-letter topic's subscription to never expire. A subscription expires after 31 days without subscriber activity by default, and Pub/Sub deletes its messages with it. A dead-letter subscription that is read only after a failure fits that pattern, and Google states that forwarded messages use the expiration policy of that subscription.
+  - Set the subscription's [message retention](https://cloud.google.com/pubsub/docs/subscription-properties#message-retention-duration) to how long failures must be kept: 10 minutes to 31 days, 7 days by default. Pub/Sub charges storage for unacknowledged messages older than one day.
+  - Optionally enable [topic message retention](https://cloud.google.com/pubsub/docs/create-topic#enable-topic-message-retention) on the dead-letter topic, up to 31 days. Google states that it lets a subscription replay messages published before the subscription was created, which covers messages forwarded while the subscription was missing. This has not been tested.
+  - Neither setting keeps a message longer than 31 days.
 - When an endpoint unsubscribes from an event, the subscription manager deletes the event subscription, and a later `Subscribe` creates it without a dead-letter policy. The topology documentation states this. Users who need a policy on event subscriptions create them during deployment.
-- `docs/topology.md` changes from "do not add a dead-letter topic" to the supported configuration: the attempt threshold, the IAM roles, and a subscription on the dead-letter topic. `docs/configuration.md` describes the startup warning.
+- `docs/topology.md` changes from "do not add a dead-letter topic" to the supported configuration: the attempt threshold, the IAM roles, a subscription on the dead-letter topic, and its expiration and retention. `docs/configuration.md` describes the startup warning.
 
 ## Alternative approaches
 
