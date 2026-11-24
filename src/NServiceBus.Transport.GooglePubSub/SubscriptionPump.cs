@@ -74,26 +74,33 @@ sealed partial class SubscriptionPump
 
     public async Task Stop(CancellationToken cancellationToken = default)
     {
-        await pullCancellation.CancelAsync().ConfigureAwait(false);
-        if (pullLoop is not null)
+        try
         {
-            await pullLoop.ConfigureAwait(false);
+            await pullCancellation.CancelAsync().ConfigureAwait(false);
+            if (pullLoop is not null)
+            {
+                await pullLoop.ConfigureAwait(false);
+            }
         }
-
-        using (cancellationToken.Register(() => processingCancellation.Cancel()))
+        finally
         {
-            await Task.WhenAll(processingTasks.Values).ConfigureAwait(false);
-        }
+            // Runs even if the pull loop faulted unexpectedly, so a connectivity failure during
+            // shutdown cannot skip draining in-flight handlers or stopping lease renewal.
+            using (cancellationToken.Register(() => processingCancellation.Cancel()))
+            {
+                await Task.WhenAll(processingTasks.Values).ConfigureAwait(false);
+            }
 
-        await leaseRenewalCancellation.CancelAsync().ConfigureAwait(false);
-        if (leaseRenewalLoop is not null)
-        {
-            await leaseRenewalLoop.ConfigureAwait(false);
-        }
+            await leaseRenewalCancellation.CancelAsync().ConfigureAwait(false);
+            if (leaseRenewalLoop is not null)
+            {
+                await leaseRenewalLoop.ConfigureAwait(false);
+            }
 
-        pullCancellation.Dispose();
-        processingCancellation.Dispose();
-        leaseRenewalCancellation.Dispose();
+            pullCancellation.Dispose();
+            processingCancellation.Dispose();
+            leaseRenewalCancellation.Dispose();
+        }
     }
 
     async Task PullMessages(CancellationToken cancellationToken)
@@ -108,7 +115,13 @@ sealed partial class SubscriptionPump
                 await RunStream(health, cancellationToken).ConfigureAwait(false);
                 backoff = TimeSpan.Zero;
             }
-            catch (Exception ex) when (IsCancellation(ex, cancellationToken))
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            // Once Stop has requested cancellation, any other exception ends the loop too - a
+            // connectivity failure racing with shutdown is still a stop, not a stream failure to back off from.
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
                 return;
             }

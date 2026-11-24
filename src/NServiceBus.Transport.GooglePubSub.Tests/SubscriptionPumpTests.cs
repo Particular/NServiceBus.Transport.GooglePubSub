@@ -204,6 +204,28 @@ public class SubscriptionPumpTests
     }
 
     [Test]
+    public async Task Stop_CompletesWhenStreamFailsWithNonCancellationExceptionDuringStop()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var pump = CreatePump(client, maxConcurrency: 1);
+        stream.FaultOnNextRead = new RpcException(new Status(StatusCode.Unavailable, "simulated"));
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await stream.FaultReady.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var stopTask = pump.Stop();
+        await WaitUntil(() => PullCancellation(pump).Token.IsCancellationRequested, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        // Simulates a connectivity failure (a status other than Cancelled) that only surfaces once
+        // Stop has already requested cancellation, not from the token itself.
+        stream.ReleaseFault.TrySetResult();
+
+        await stopTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task Stop_NacksMessageWaitingForSlotWithoutWaitingForInFlightHandler()
     {
         var client = new FakeSubscriberServiceApiClient();
@@ -387,6 +409,17 @@ public class SubscriptionPumpTests
         public Channel<StreamingPullRequest> Requests { get; } = Channel.CreateUnbounded<StreamingPullRequest>();
         public Channel<StreamingPullResponse> Responses { get; } = Channel.CreateUnbounded<StreamingPullResponse>();
 
+        // Set by a test to make the next MoveNext call throw instead of reading from Responses, so a
+        // non-cancellation exception can be made to happen at an exact moment, independent of any race
+        // between the channel and the cancellation token passed into WaitToReadAsync.
+        public Exception? FaultOnNextRead { get; set; }
+
+        // Completes when MoveNext reaches the FaultOnNextRead check, so a test can cancel first and
+        // only then let the fault through, deterministically.
+        public TaskCompletionSource FaultReady { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseFault { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         // Completes when the pump starts reading the given response, counting from 1.
         public Task ResponseRead(int count, CancellationToken cancellationToken = default) => ResponseReadSignal(count).Task.WaitAsync(cancellationToken);
 
@@ -421,6 +454,14 @@ public class SubscriptionPumpTests
         public async Task<bool> MoveNext(CancellationToken cancellationToken)
         {
             stream.OnResponseRead();
+
+            if (stream.FaultOnNextRead is { } fault)
+            {
+                stream.FaultReady.TrySetResult();
+                await stream.ReleaseFault.Task.ConfigureAwait(false);
+                throw fault;
+            }
+
             if (await stream.Responses.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false) && stream.Responses.Reader.TryRead(out var response))
             {
                 Current = response;

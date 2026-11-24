@@ -119,9 +119,24 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // would let PublisherClient.ShutdownAsync race an in-flight PublishAsync call on the same
         // client, which throws InvalidOperationException("Publisher already shutdown, cannot use")
         // instead of letting that message's dispatch complete.
-        await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
-        await dispatcher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
-        await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+        //
+        // Each step runs in its own finally so one step failing - most likely a receiver during a
+        // Pub/Sub outage, exactly when restarts happen - does not skip the ones after it.
+        try
+        {
+            await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await dispatcher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <inheritdoc />
