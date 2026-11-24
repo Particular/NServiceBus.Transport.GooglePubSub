@@ -17,7 +17,7 @@ Pub/Sub applies the policy whether or not the transport knows about it. The tran
 | Acknowledgment fails after processing | Ack deadline expires | Counted |
 | Message the receiver cannot read, see [#55](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/55) | Nack | Counted |
 
-Core's default policy uses 5 immediate retries and 3 delayed retries. A message that keeps failing gets up to (1 + 5) × (1 + 3) = 24 delivery attempts before core moves it to the error queue. With the default `MaxDeliveryAttempts` of 5, Pub/Sub forwards the message during its immediate retries. It then has no fault headers, does not reach the error queue, and does not appear in ServicePulse. [Topology](../topology.md#provisioning-without-installers) therefore tells users not to add a dead-letter topic. A user who adds one anyway, or whose platform team requires one, gets this behavior without a warning.
+Core's default policy uses 5 immediate retries and 3 delayed retries. A message that keeps failing gets up to (1 + 5) × (1 + 3) = 24 delivery attempts before core moves it to the error queue. With the default `MaxDeliveryAttempts` of 5, Pub/Sub forwards the message during its immediate retries. It then has no fault headers, does not reach the error queue, and does not appear in ServicePulse. A user who adds a dead-letter topic, for example because their platform team requires one on every subscription, gets this behavior without a warning.
 
 ## Decision
 
@@ -50,13 +50,13 @@ The transport supports a dead-letter topic that the user configures on a subscri
   - Optionally enable [topic message retention](https://cloud.google.com/pubsub/docs/create-topic#enable-topic-message-retention) on the dead-letter topic, up to 31 days. Google states that it lets a subscription replay messages published before the subscription was created, which covers messages forwarded while the subscription was missing. This has not been tested.
   - Neither setting keeps a message longer than 31 days.
 - When an endpoint unsubscribes from an event, the subscription manager deletes the event subscription, and a later `Subscribe` creates it without a dead-letter policy. The topology documentation states this. Users who need a policy on event subscriptions create them during deployment.
-- `docs/topology.md` changes from "do not add a dead-letter topic" to the supported configuration: the attempt threshold, the IAM roles, a subscription on the dead-letter topic, and its expiration and retention. `docs/configuration.md` describes the startup warning.
+- `docs/topology.md` describes the supported configuration: the attempt threshold, the IAM roles, a subscription on the dead-letter topic, and its expiration and retention. `docs/configuration.md` describes the startup warning.
 
 ## Alternative approaches
 
-### Keep telling users not to add a dead-letter topic
+### Tell users not to add a dead-letter topic
 
-Immediate retries stay as nacks, and the documentation keeps its guidance. This needs no code change. Rejected because Pub/Sub applies a configured policy regardless of the guidance, and some organizations require a dead-letter topic on every subscription. The transport would silently forward messages during their immediate retries.
+The topology documentation would tell users not to add a dead-letter topic, and the transport would not read the dead-letter policy. This needs no code change. Rejected because Pub/Sub applies a configured policy regardless of the guidance, and some organizations require a dead-letter topic on every subscription. The transport would silently forward messages during their immediate retries.
 
 ### Let Pub/Sub forward the message on its last delivery
 
