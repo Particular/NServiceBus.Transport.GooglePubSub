@@ -12,6 +12,8 @@ sealed class CapturingLogger : ILogger, ILoggerProvider
 
     public IEnumerable<string> Warnings => entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message);
 
+    public IEnumerable<string> Errors => entries.Where(entry => entry.Level == LogLevel.Error).Select(entry => entry.Message);
+
     public IEnumerable<string> Information => entries.Where(entry => entry.Level == LogLevel.Information).Select(entry => entry.Message);
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

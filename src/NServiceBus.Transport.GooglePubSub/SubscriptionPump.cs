@@ -37,6 +37,7 @@ sealed partial class SubscriptionPump
     readonly MessageProcessor processor;
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
+    readonly ConnectionCircuitBreaker circuitBreaker;
 
     // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
     // pump's lifetime; a new pump (and client ID) is created on every ChangeConcurrency/restart.
@@ -55,7 +56,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, ILogger logger, TimeSpan? maxLeaseDuration = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -64,6 +65,7 @@ sealed partial class SubscriptionPump
         this.processor = processor;
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
+        circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, criticalErrorThreshold);
     }
 
     public void Start()
@@ -114,6 +116,7 @@ sealed partial class SubscriptionPump
             {
                 await RunStream(health, cancellationToken).ConfigureAwait(false);
                 backoff = TimeSpan.Zero;
+                circuitBreaker.Reset();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -133,11 +136,22 @@ sealed partial class SubscriptionPump
                     // delivers, not on a specific close status. See docs/decisions/2026-10-20-streaming-pull.md.
                     backoff = TimeSpan.Zero;
                     LogStreamEndedAfterBecomingHealthy(logger, ex, subscriptionName.SubscriptionId);
+                    circuitBreaker.Reset();
                 }
                 else
                 {
                     backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxReconnectBackoff.Ticks));
-                    LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
+
+                    if (IsUnrecoverable(ex))
+                    {
+                        LogStreamFailedUnrecoverably(logger, ex, subscriptionName.SubscriptionId, backoff);
+                    }
+                    else
+                    {
+                        LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
+                    }
+
+                    circuitBreaker.OnFailure(ex, cancellationToken);
                 }
 
                 try
@@ -368,6 +382,10 @@ sealed partial class SubscriptionPump
     static bool IsCancellation(Exception exception, CancellationToken cancellationToken) =>
         cancellationToken.IsCancellationRequested && exception is OperationCanceledException or RpcException { StatusCode: StatusCode.Cancelled };
 
+    // These statuses mean retrying the same subscription will not succeed on its own
+    static bool IsUnrecoverable(Exception exception) =>
+        exception is RpcException { StatusCode: StatusCode.NotFound or StatusCode.PermissionDenied or StatusCode.FailedPrecondition };
+
     // A stream counts as healthy once it delivers a response, or stays open past HealthyStreamThreshold
     // even with none - an idle subscription's stream is still recycled on Pub/Sub's own schedule.
     sealed class StreamHealth
@@ -379,6 +397,39 @@ sealed partial class SubscriptionPump
         public void MarkResponseReceived() => ReceivedResponse = true;
 
         public bool WasHealthy => ReceivedResponse || DateTimeOffset.UtcNow - opened >= HealthyStreamThreshold;
+    }
+
+    // Arms on the first failure of a stream that never becomes healthy; Reset disarms it. Raises the
+    // critical error at most once per outage, once armed for Threshold without a healthy stream.
+    sealed class ConnectionCircuitBreaker(string subscriptionId, Action<string, Exception, CancellationToken> criticalErrorAction, TimeSpan? threshold = null)
+    {
+        // Deliberately chosen, not measured against a specific incident: long enough that a brief
+        // reconnect storm does not raise a critical error, short enough that a subscription that is
+        // never coming back - deleted, missing permission - is not silently invisible for long.
+        static readonly TimeSpan DefaultThreshold = TimeSpan.FromMinutes(2);
+
+        readonly TimeSpan threshold = threshold ?? DefaultThreshold;
+        DateTimeOffset? unhealthySince;
+        bool criticalErrorRaised;
+
+        public void Reset()
+        {
+            unhealthySince = null;
+            criticalErrorRaised = false;
+        }
+
+        public void OnFailure(Exception exception, CancellationToken cancellationToken = default)
+        {
+            unhealthySince ??= DateTimeOffset.UtcNow;
+
+            if (criticalErrorRaised || DateTimeOffset.UtcNow - unhealthySince < threshold)
+            {
+                return;
+            }
+
+            criticalErrorRaised = true;
+            criticalErrorAction($"The StreamingPull connection to subscription '{subscriptionId}' has not recovered for {threshold}.", exception, cancellationToken);
+        }
     }
 
     sealed class Lease(string messageId, DateTimeOffset receivedAt)
@@ -394,6 +445,9 @@ sealed partial class SubscriptionPump
 
     [LoggerMessage(LogLevel.Warning, "The StreamingPull connection to subscription '{SubscriptionId}' failed. Reconnecting in {Backoff}.")]
     static partial void LogStreamFailed(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
+
+    [LoggerMessage(LogLevel.Error, "The StreamingPull connection to subscription '{SubscriptionId}' failed with a status that will not recover on its own. Reconnecting in {Backoff}.")]
+    static partial void LogStreamFailedUnrecoverably(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
 
     [LoggerMessage(LogLevel.Information, "The StreamingPull connection to subscription '{SubscriptionId}' ended after becoming healthy, most likely Pub/Sub's periodic close. Reconnecting.")]
     static partial void LogStreamEndedAfterBecomingHealthy(ILogger logger, Exception exception, string subscriptionId);

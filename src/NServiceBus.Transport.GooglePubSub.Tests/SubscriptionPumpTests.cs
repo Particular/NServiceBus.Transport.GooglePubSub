@@ -226,6 +226,99 @@ public class SubscriptionPumpTests
     }
 
     [Test]
+    public async Task UnhealthyStream_PersistsPastThreshold_RaisesCriticalErrorOnce()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var thirdStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        // The first failure arms the breaker but is still within the threshold. By the second
+        // failure, the 1-second backoff after the first has already exceeded the 50ms threshold.
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await thirdStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        thirdStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+        await Task.Delay(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(criticalErrors, Has.Count.EqualTo(1), "The critical error should be raised only once per outage.");
+    }
+
+    [Test]
+    public async Task HealthyStream_BetweenOutages_AllowsCriticalErrorAgain()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var thirdStream = client.EnqueueStream();
+        var fourthStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        // A healthy stream disarms the breaker for this outage.
+        await thirdStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await thirdStream.Responses.Writer.WriteAsync(Response("ack-1", "message-1")).ConfigureAwait(false);
+        await thirdStream.ResponseRead(1).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        thirdStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        // A new outage starts here and should be able to raise its own critical error.
+        await fourthStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        fourthStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        await WaitUntil(() => criticalErrors.Count == 2, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task UnrecoverableStatus_LogsAtErrorLevel()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var logger = new CapturingLogger();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.PermissionDenied, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(logger.Errors, Has.Some.Contains("will not recover on its own"));
+            Assert.That(logger.Warnings, Has.None.Contains("will not recover on its own"));
+        });
+    }
+
+    [Test]
     public async Task Stop_NacksMessageWaitingForSlotWithoutWaitingForInFlightHandler()
     {
         var client = new FakeSubscriberServiceApiClient();
@@ -311,7 +404,7 @@ public class SubscriptionPumpTests
             (_, _, _) => { },
             NullLogger.Instance);
         using var limiter = new SemaphoreSlim(0, 1);
-        var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, NullLogger.Instance);
+        var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, (_, _, _) => { }, NullLogger.Instance);
 
         pump.Start();
         await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -396,10 +489,12 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance),
-            logger ?? NullLogger.Instance);
+            criticalErrorAction ?? ((_, _, _) => { }),
+            logger ?? NullLogger.Instance,
+            criticalErrorThreshold: criticalErrorThreshold);
 
     sealed class FakeStream
     {
