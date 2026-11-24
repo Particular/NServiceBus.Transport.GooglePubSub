@@ -297,9 +297,9 @@ public class PubSubClientFactoryTests
         {
             ProjectId = "project",
             EmulatorDetection = EmulatorDetection.ProductionOnly,
-            MaxOutstandingMessages = 1,
-            MaxOutstandingBytes = 1024,
-            PublishDelay = TimeSpan.FromMilliseconds(25)
+            PublishBatchMaxMessages = 1,
+            PublishBatchMaxBytes = 1024,
+            PublishBatchDelay = TimeSpan.FromMilliseconds(25)
         };
         var transport = new GooglePubSubTransport(options);
         var services = new ServiceCollection();
@@ -313,9 +313,9 @@ public class PubSubClientFactoryTests
         {
             options.ServiceEndpoint = "localhost:1";
             options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
-            options.MaxOutstandingMessages = 2;
-            options.MaxOutstandingBytes = 2048;
-            options.PublishDelay = TimeSpan.FromSeconds(2);
+            options.PublishBatchMaxMessages = 2;
+            options.PublishBatchMaxBytes = 2048;
+            options.PublishBatchDelay = TimeSpan.FromSeconds(2);
 
             var secondTopic = TopicName.FromProjectTopic("project", "second-topic");
             var second = await factory.CreatePublisherClientAsync(secondTopic).ConfigureAwait(false);
@@ -349,14 +349,14 @@ public class PubSubClientFactoryTests
     [TestCase(null, 500_000L, null)]
     [TestCase(null, null, 25)]
     public async Task CreatePublisherClientAsync_PublishesPromptly_RegardlessOfWhichBatchingOptionIsSet(
-        long? maxOutstandingMessages, long? maxOutstandingBytes, int? publishDelayMilliseconds)
+        long? publishBatchMaxMessages, long? publishBatchMaxBytes, int? publishBatchDelayMilliseconds)
     {
         var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
         {
             EmulatorDetection = EmulatorDetection.ProductionOnly,
-            MaxOutstandingMessages = maxOutstandingMessages,
-            MaxOutstandingBytes = maxOutstandingBytes,
-            PublishDelay = publishDelayMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null
+            PublishBatchMaxMessages = publishBatchMaxMessages,
+            PublishBatchMaxBytes = publishBatchMaxBytes,
+            PublishBatchDelay = publishBatchDelayMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null
         }, "project");
         var services = new ServiceCollection();
         CallInvoker invoker = new RespondingCallInvoker();

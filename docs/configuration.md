@@ -11,7 +11,7 @@ using Transport.GooglePubSub;
 var options = new GooglePubSubTransportOptions();
 configuration.GetSection("GooglePubSub").Bind(options);
 
-options.PublishDelay = TimeSpan.FromMilliseconds(25);
+options.PublishBatchDelay = TimeSpan.FromMilliseconds(25);
 
 var transport = new GooglePubSubTransport(options);
 transport.Topology.PublishTo<MyEvent>("my-topic");
@@ -30,9 +30,9 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `ResourceNamePrefix` | `null` | Prepended to every queue, topic, and subscription name the transport generates by default, including default event topics. Lets multiple deployments share one Pub/Sub project without colliding. Explicit `Topology.PublishTo`/`SubscribeTo` topic ids are used as given. |
 | `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. |
 | `EmulatorDetection` | `EmulatorOrProduction` | Selects the emulator when `PUBSUB_EMULATOR_HOST` is set, or production otherwise. |
-| `MaxOutstandingMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
-| `MaxOutstandingBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
-| `PublishDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
+| `PublishBatchMaxMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
+| `PublishBatchMaxBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
+| `PublishBatchDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
 | `ThrowOnMissingTopicWhenPublishing` | `false` | Throws for missing event topics instead of logging a warning and skipping the publish. Also stops the dispatcher from creating missing event topics when installers are enabled. With installers enabled and this setting off, the dispatcher creates missing topics and throws when a topic is still missing; see [Events](topology.md#events). |
 | `MaxAutoLeaseRenewalDuration` | `null` (60 minutes) | Caps how long the receiver keeps extending a received message's ack deadline while a handler is still running. Must be between zero (disables renewal) and 12 hours. |
 

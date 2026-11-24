@@ -44,15 +44,15 @@ public sealed class GooglePubSubTransportOptions
     /// of higher per-message latency.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">For values less than 1 or greater than 1,000.</exception>
-    public long? MaxOutstandingMessages
+    public long? PublishBatchMaxMessages
     {
         get;
         set
         {
             if (value is { } count)
             {
-                ArgumentOutOfRangeException.ThrowIfLessThan(count, 1, nameof(MaxOutstandingMessages));
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 1_000, nameof(MaxOutstandingMessages));
+                ArgumentOutOfRangeException.ThrowIfLessThan(count, 1, nameof(PublishBatchMaxMessages));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 1_000, nameof(PublishBatchMaxMessages));
             }
 
             field = value;
@@ -64,15 +64,15 @@ public sealed class GooglePubSubTransportOptions
     /// <c>null</c> uses the client default (1 MB).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">For values less than 1 or greater than 10,000,000.</exception>
-    public long? MaxOutstandingBytes
+    public long? PublishBatchMaxBytes
     {
         get;
         set
         {
             if (value is { } bytes)
             {
-                ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1, nameof(MaxOutstandingBytes));
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(bytes, 10_000_000, nameof(MaxOutstandingBytes));
+                ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1, nameof(PublishBatchMaxBytes));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(bytes, 10_000_000, nameof(PublishBatchMaxBytes));
             }
 
             field = value;
@@ -84,14 +84,14 @@ public sealed class GooglePubSubTransportOptions
     /// default (10 ms). Lowering the value reduces per-message latency at the cost of throughput.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">For a time span that is not greater than <see cref="TimeSpan.Zero"/>.</exception>
-    public TimeSpan? PublishDelay
+    public TimeSpan? PublishBatchDelay
     {
         get;
         set
         {
             if (value is { } delay)
             {
-                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(delay, TimeSpan.Zero, nameof(PublishDelay));
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(delay, TimeSpan.Zero, nameof(PublishBatchDelay));
             }
 
             field = value;

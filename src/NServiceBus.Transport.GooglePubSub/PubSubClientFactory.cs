@@ -232,10 +232,10 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
     // count or byte threshold as the API maximum, and a null delay as no flush timer at all. Setting
     // only one of the three options therefore has to fill in the other two from the client default.
     BatchingSettings? BuildBatchingSettings() =>
-        settings.MaxOutstandingMessages.HasValue || settings.MaxOutstandingBytes.HasValue || settings.PublishDelay.HasValue
+        settings.PublishBatchMaxMessages.HasValue || settings.PublishBatchMaxBytes.HasValue || settings.PublishBatchDelay.HasValue
             ? new BatchingSettings(
-                settings.MaxOutstandingMessages ?? PublisherClient.DefaultBatchingSettings.ElementCountThreshold,
-                settings.MaxOutstandingBytes ?? PublisherClient.DefaultBatchingSettings.ByteCountThreshold,
-                settings.PublishDelay ?? PublisherClient.DefaultBatchingSettings.DelayThreshold)
+                settings.PublishBatchMaxMessages ?? PublisherClient.DefaultBatchingSettings.ElementCountThreshold,
+                settings.PublishBatchMaxBytes ?? PublisherClient.DefaultBatchingSettings.ByteCountThreshold,
+                settings.PublishBatchDelay ?? PublisherClient.DefaultBatchingSettings.DelayThreshold)
             : null;
 }
