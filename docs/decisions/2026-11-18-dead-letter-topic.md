@@ -31,6 +31,8 @@ The transport supports a dead-letter topic that the user configures on a subscri
 - At startup, the receiver logs a warning for each subscription whose `MaxDeliveryAttempts` is less than (1 + immediate retries) × (1 + delayed retries) of core's default policy, 24 with the defaults. The warning states that failing messages reach the error queue with fewer retries than configured, and advises increasing `MaxDeliveryAttempts` on the subscription to that value. It is a warning because a custom recoverability policy can request any number of retries.
 - Core's move to the error queue is otherwise unchanged. The transport never publishes to the dead-letter topic itself.
 
+Implemented in [pull request #56](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/56).
+
 ## Consequences
 
 - With core's default policy and the default `MaxDeliveryAttempts` of 5, a failing message gets 4 immediate retries and no delayed retries, then reaches the error queue with fault headers on its fifth delivery. With `MaxDeliveryAttempts` of 24 or more, it gets every retry the default policy requests. The startup warning and the warning on each move tell the user which applies.

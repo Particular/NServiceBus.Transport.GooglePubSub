@@ -278,7 +278,7 @@ sealed partial class SubscriptionPump
             ProcessingOutcome outcome;
             try
             {
-                outcome = await processor.Process(subscriptionName.SubscriptionId, receivedMessage.Message, cancellationToken).ConfigureAwait(false);
+                outcome = await processor.Process(subscriptionName.SubscriptionId, receivedMessage.Message, receivedMessage.DeliveryAttempt, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsCancellation(ex, cancellationToken))
             {

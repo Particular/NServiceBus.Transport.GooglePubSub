@@ -10,9 +10,10 @@ using NServiceBus.Features;
 /// </summary>
 sealed class AckDeadlineDelayedRetryFeature : Feature
 {
-    // Core's setting keys for the default delayed retry policy. CoreDelayedRetryContractTests fails if they change.
+    // Core's setting keys for the default recoverability policy. CoreDelayedRetryContractTests fails if they change.
     internal const string NumberOfDelayedRetriesKey = "Recoverability.Delayed.DefaultPolicy.Retries";
     internal const string DelayedRetriesTimeIncreaseKey = "Recoverability.Delayed.DefaultPolicy.Timespan";
+    internal const string NumberOfImmediateRetriesKey = "Recoverability.Immediate.Retries";
 
     protected override void Setup(FeatureConfigurationContext context)
     {

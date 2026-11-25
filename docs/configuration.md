@@ -71,6 +71,16 @@ The transport uses subscription retention, without relying on any longer topic r
 
 See [Pub/Sub subscription retention](https://cloud.google.com/pubsub/docs/reference/rest/v1/projects.subscriptions#Subscription) and the [delayed retries decision](decisions/2026-10-15-delayed-retries-ack-deadline.md).
 
+## Dead-letter policy check
+
+The receiver reads each subscription's dead-letter policy from the same `GetSubscription` response as its retention, and caches it the same way. This includes event subscriptions added while the endpoint runs.
+
+For each subscription with a dead-letter policy, the receiver logs a warning when `MaxDeliveryAttempts` is less than (1 + immediate retries) × (1 + delayed retries) of the default recoverability policy, 24 with the defaults. A `MaxDeliveryAttempts` of 0 counts as 5, as in Pub/Sub. The warning names the subscription and the number of attempts the policy needs, and states that failing messages reach the error queue with fewer retries than configured. To remove it, increase `MaxDeliveryAttempts` on the subscription to that number; Pub/Sub accepts up to 100.
+
+The check is a warning, not a startup failure, because a custom recoverability policy can request any number of retries. It uses the default policy's settings even when a custom policy is configured. In raw mode, the host has no recoverability settings, and the receiver skips the check.
+
+See [Dead-letter topic](topology.md#dead-letter-topic) for what happens on a message's last delivery and for the rest of the setup.
+
 ## Connection model
 
 A service endpoint is a network address (host:port) that a gRPC client connects to, for example `pubsub.googleapis.com:443`, or a regional one like `us-central1-pubsub.googleapis.com:443`.
