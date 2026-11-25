@@ -224,46 +224,51 @@ public class DispatcherTests
         Assert.That(invoker.Calls.Count(call => call == "CreateTopic"), Is.EqualTo(2));
     }
 
-    [TestCase(true, false, true)]
-    [TestCase(false, false, false)]
-    [TestCase(true, true, false)]
-    [TestCase(false, true, false)]
-    public async Task Publish_ChecksTopicOnlyWithInstallersAndWithoutThrowOnMissingTopic(bool setupInfrastructure, bool throwOnMissingTopic, bool expectCheck)
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Publish_ChecksTopicOnlyWithInstallers(bool setupInfrastructure)
     {
         var invoker = new RecordingCallInvoker();
-        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure, throwOnMissingTopic);
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure);
 
         await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
         await dispatcher.ShutdownAsync().ConfigureAwait(false);
 
         Assert.Multiple(() =>
         {
-            Assert.That(invoker.Calls, expectCheck ? Has.Member("GetTopic") : Has.No.Member("GetTopic"));
+            Assert.That(invoker.Calls, setupInfrastructure ? Has.Member("GetTopic") : Has.No.Member("GetTopic"));
             Assert.That(invoker.Calls, Has.No.Member("CreateTopic"));
             Assert.That(invoker.Calls, Has.Member("Publish"));
         });
     }
 
-    [TestCase(true, false, true)]
-    [TestCase(false, false, false)]
-    [TestCase(true, true, true)]
-    [TestCase(false, true, true)]
-    public async Task Publish_TopicNotFound_ThrowsUnlessSkippingIsAllowed(bool setupInfrastructure, bool throwOnMissingTopic, bool expectThrow)
+    [Test]
+    public async Task Publish_WithInstallers_TopicStillNotFound_Throws()
     {
         var invoker = new RecordingCallInvoker { PublishNotFound = true };
-        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure, throwOnMissingTopic);
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
 
         var dispatch = async () => await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
 
-        if (expectThrow)
-        {
-            Assert.That(dispatch, Throws.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
-        }
-        else
-        {
-            Assert.That(dispatch, Throws.Nothing);
-        }
+        Assert.That(dispatch, Throws.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+    }
 
+    [Test]
+    public async Task Publish_WithoutInstallers_TopicNotFound_ThrowsNamingTopicAndEventType()
+    {
+        var invoker = new RecordingCallInvoker { PublishNotFound = true };
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker, setupInfrastructure: false);
+
+        var dispatch = async () => await dispatcher.Dispatch(PublishOperation(), new TransportTransaction()).ConfigureAwait(false);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(dispatch).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.Message, Does.Contain("'topic-a'").And.Contain(typeof(SomeEvent).FullName));
+            Assert.That(exception.InnerException, Is.TypeOf<RpcException>().With.Property(nameof(RpcException.StatusCode)).EqualTo(StatusCode.NotFound));
+        });
         await dispatcher.ShutdownAsync().ConfigureAwait(false);
     }
 
@@ -303,9 +308,9 @@ public class DispatcherTests
     static TransportOperations PublishOperation() =>
         new(new TransportOperation(new OutgoingMessage("message-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent))));
 
-    static GooglePubSubMessageDispatcher CreateDispatcherWithCallInvoker(CallInvoker invoker, bool setupInfrastructure = true, bool throwOnMissingTopic = false)
+    static GooglePubSubMessageDispatcher CreateDispatcherWithCallInvoker(CallInvoker invoker, bool setupInfrastructure = true)
     {
-        var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions { ThrowOnMissingTopicWhenPublishing = throwOnMissingTopic }, "project");
+        var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions(), "project");
         var services = new ServiceCollection();
         services.AddSingleton(invoker);
         var topology = new PubSubEventTopology();

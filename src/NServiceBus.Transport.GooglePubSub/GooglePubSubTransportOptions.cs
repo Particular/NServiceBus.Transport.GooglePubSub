@@ -99,15 +99,6 @@ public sealed class GooglePubSubTransportOptions
     }
 
     /// <summary>
-    /// Rethrows the underlying exception when an event destination does not exist, and stops the
-    /// dispatcher from creating a missing event topic when installers are enabled. When this is off,
-    /// a publish with installers enabled creates a missing topic and throws if the topic is still
-    /// missing; without installers, it logs a warning and skips the publish. Sending to a missing
-    /// queue always throws.
-    /// </summary>
-    public bool ThrowOnMissingTopicWhenPublishing { get; set; }
-
-    /// <summary>
     /// Overrides the Pub/Sub service endpoint. <c>null</c> (the default) uses the standard
     /// Google Cloud Pub/Sub endpoint. Set this when accessing Pub/Sub through VPC Service Controls
     /// or a regional endpoint.
