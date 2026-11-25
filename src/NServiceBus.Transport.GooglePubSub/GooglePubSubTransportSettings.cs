@@ -9,7 +9,7 @@ sealed class GooglePubSubTransportSettings(GooglePubSubTransportOptions options,
     public string? ResourceNamePrefix { get; } = options.ResourceNamePrefix;
     public long? PublishBatchMaxMessages { get; } = options.PublishBatchMaxMessages;
     public long? PublishBatchMaxBytes { get; } = options.PublishBatchMaxBytes;
-    public TimeSpan? PublishBatchDelay { get; } = options.PublishBatchDelay;   
+    public TimeSpan? PublishBatchDelay { get; } = options.PublishBatchDelay;
     public string? ServiceEndpoint { get; } = options.ServiceEndpoint;
     public EmulatorDetection EmulatorDetection { get; } = options.EmulatorDetection;
     public TimeSpan? MaxAutoLeaseRenewalDuration { get; } = options.MaxAutoLeaseRenewalDuration;

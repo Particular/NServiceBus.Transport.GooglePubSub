@@ -282,7 +282,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.ProjectId, Is.EqualTo(expectedProjectId));
             Assert.That(settings.ResourceNamePrefix, Is.Null);
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
-            Assert.That(settings.ServiceEndpoint, Is.Null);           
+            Assert.That(settings.ServiceEndpoint, Is.Null);
             Assert.That(settings.PublishBatchMaxMessages, Is.Null);
             Assert.That(settings.PublishBatchMaxBytes, Is.Null);
             Assert.That(settings.PublishBatchDelay, Is.Null);
