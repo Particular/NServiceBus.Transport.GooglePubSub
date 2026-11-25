@@ -31,7 +31,7 @@ With installers enabled, the dispatcher makes sure each event topic exists befor
 - Throwing does not prevent message loss: a missing topic has no subscriptions, so Pub/Sub would discard the event anyway. Its value is an error that is harder to miss than a warning.
 - A retry of a handler that publishes to a missing topic sends its other outgoing messages again. This is accepted, because `Send` to a missing queue does the same.
 - A topic deleted while the endpoint runs is not recreated. Publishes to it throw until the endpoint restarts and creates it again.
-- If Pub/Sub reports `NotFound` for a topic the dispatcher just created, that publish throws, and recoverability retries it. Whether Pub/Sub returns `NotFound` for a new topic has not been measured.
+- If Pub/Sub reports `NotFound` for a topic the dispatcher just created, that publish throws. From a handler, recoverability retries it. Whether Pub/Sub returns `NotFound` for a new topic has not been measured.
 
 ## Alternative approaches
 
