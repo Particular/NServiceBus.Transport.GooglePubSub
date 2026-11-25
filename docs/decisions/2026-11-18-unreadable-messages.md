@@ -25,7 +25,7 @@ The copy is a regular message of this transport, sent through `GooglePubSubMessa
   - `NServiceBus.Transport.GooglePubSub.TimeToBeReceived` is removed, because the dispatcher reserves it and an error queue copy must not expire.
 - `NServiceBus.FailedQ`, `NServiceBus.TimeOfFailure`, and the `NServiceBus.ExceptionInfo.*` headers are added from the mapping exception, as for a message that core moves to the error queue.
 - The body is the original `Data`, unchanged.
-- The message ID is the Pub/Sub message ID, or the `NServiceBus.MessageId` attribute when present.
+- `NServiceBus.MessageId` is the attribute when present, otherwise the Pub/Sub message ID. The copy carries it as a header, because the dispatcher writes only headers and ServiceControl cannot ingest a failed message without it.
 
 The dispatcher writes the copy in the overflow format when its headers do not fit as attributes, so the copy is readable by the receiver and by ServiceControl.
 
