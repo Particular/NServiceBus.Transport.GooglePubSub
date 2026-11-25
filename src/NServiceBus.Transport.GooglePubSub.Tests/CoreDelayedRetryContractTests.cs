@@ -403,7 +403,7 @@ public class CoreDelayedRetryContractTests
             Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
             foreach (var receiver in receivers)
             {
-                var policy = new SubscriptionRetentionPolicy("error", Dispatcher, logger, TimeProvider.System);
+                var policy = new SubscriptionRetentionPolicy(new SatelliteErrorQueue("error", Dispatcher, TimeProvider.System), logger, TimeProvider.System);
                 policy.Configure("subscription", new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
                 receiver.RetentionPolicy = policy;
             }

@@ -51,7 +51,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.criticalErrorAction = criticalErrorAction;
         this.factory = factory;
         this.logger = logger;
-        retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, dispatcher, logger, TimeProvider.System);
+        retentionPolicy = new SubscriptionRetentionPolicy(new SatelliteErrorQueue(errorQueue, dispatcher, TimeProvider.System), logger, TimeProvider.System);
         subscriptionManager = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
