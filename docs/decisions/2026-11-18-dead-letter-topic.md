@@ -15,7 +15,8 @@ Pub/Sub applies the policy whether or not the transport knows about it. The tran
 | Handler runs past `MaxAutoLeaseRenewalDuration` | Ack deadline expires | Counted |
 | Message waiting for a concurrency slot when the receiver stops | Nack | Counted |
 | Acknowledgment fails after processing | Ack deadline expires | Counted |
-| Message the receiver cannot read, see [Move messages the receiver cannot read](2026-11-18-unreadable-messages.md) | Nack | Counted |
+| Message the receiver cannot read and the move to the error queue succeeds, see [Move messages the receiver cannot read](2026-11-18-unreadable-messages.md) | Ack | Not counted |
+| Message the receiver cannot read and the move to the error queue keeps failing, see [Move messages the receiver cannot read](2026-11-18-unreadable-messages.md) | Ack deadline set to 10 s, then expires | Counted |
 
 Core's default policy uses 5 immediate retries and 3 delayed retries. A message that keeps failing gets up to (1 + 5) × (1 + 3) = 24 delivery attempts before core moves it to the error queue. With the default `MaxDeliveryAttempts` of 5, Pub/Sub forwards the message during its immediate retries. It then has no fault headers, does not reach the error queue, and does not appear in ServicePulse. The transport does not read the dead-letter policy, so a user who adds a dead-letter topic, for example because their platform team requires one on every subscription, gets this behavior without any warning.
 

@@ -1,10 +1,10 @@
-# Move messages the receiver cannot read to the dead-letter topic or the error queue
+# Move messages the receiver cannot read to the error queue
 
 ## Context
 
 NServiceBus core expects a transport to remove a message that it cannot turn into a `MessageContext`. Core's [recoverability contract](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#messages-core-cannot-process) says the transport should move such a message to the error queue or to the queuing system's native dead-letter queue. It does not say which headers the moved message carries, or what to do when the move fails.
 
-In this transport only one step runs before `MessageContext` exists and can fail for a particular message: `PubSubMessageMapper.FromPubsubMessage` reads the overflow headers described in [Message headers](../message-headers.md). It throws when the `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` attribute is not a decimal number, when the length exceeds the size of `Data`, or when the JSON at the start of `Data` is not a JSON object. Such a message comes from a sender that does not use this transport, or from a sender that wrote the overflow format incorrectly. Pub/Sub assigns every message an ID, so a missing message ID cannot occur.
+In this transport only one step runs before `MessageContext` exists and can fail for a particular message: `PubSubMessageMapper.FromPubsubMessage` reads the overflow headers described in [Message headers](../message-headers.md). It throws when the `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` attribute is not a decimal number, when the length exceeds the size of `Data`, or when the JSON at the start of `Data` is not a JSON object. Such a message comes from a sender that does not use this transport, or from a sender that wrote the overflow format incorrectly. Pub/Sub assigns every message an ID, so a missing message ID cannot occur. Two other steps also run before `MessageContext` exists, `RetryStateTracker.ApplyRetryHeaders` and `SubscriptionRetentionPolicy.ForMessage`, but neither reads anything from the message that `FromPubsubMessage` has not already validated: the first only replaces headers from this instance's in-memory retry state, and the second only looks up a retention duration already captured for the subscription. Neither is expected to throw.
 
 `MessageProcessor.Process` does not catch that exception. `SubscriptionPump.ProcessMessage` logs it at `Error` and completes the message with an ack deadline of 0. Pub/Sub redelivers the message immediately, and the cycle repeats until subscription retention expires, which is 7 days with the subscription the installer creates. Each cycle logs an error and takes a concurrency slot.
 
@@ -16,7 +16,7 @@ ServiceControl reads the error queue through this transport's receiver; see [Car
 
 ## Decision
 
-When `FromPubsubMessage` throws, the receiver does not call `OnMessage` or `OnError`. It sends the message directly to the endpoint's error queue.
+`MessageProcessor.Process` wraps the call to `FromPubsubMessage` in a try/catch, separate from the pipeline's. Only an exception from that call counts as unreadable: the receiver does not call `OnMessage` or `OnError`, and sends the message directly to the endpoint's error queue.
 
 The copy is a regular message of this transport, sent through `GooglePubSubMessageDispatcher`:
 
@@ -37,13 +37,13 @@ When the acknowledgment fails after a successful move, the receiver records the 
 
 ## Consequences
 
-- If a dead-letter topic is configured, it is ignored since the unreadable message is always moved to the error queue. This is accepted as sending the message through the dead-letter look will not change its status of "unreadable" - it will always fail.
+- A configured dead-letter topic sees the message only if the move to the error queue keeps failing. A successful move acknowledges the message, so Pub/Sub never counts a delivery attempt for it and the dead-letter policy never applies. This is accepted, because publishing to the dead-letter topic would not change the message's unreadable status; it would still fail there. If the move keeps failing (see below) and the subscription has a dead-letter policy, Pub/Sub can still forward the still-unreadable message once `delivery_attempt` reaches `MaxDeliveryAttempts`, the same as for any other repeated release; see [Honor a dead-letter topic configured on a subscription](2026-11-18-dead-letter-topic.md). The forwarded message keeps the renamed attribute and none of the fault headers this decision adds, so it reaches the dead-letter topic without appearing in ServicePulse.
 - An unreadable message reaches the error queue after one delivery, and stops taking concurrency slots and log volume.
 - ServicePulse shows an error queue copy with its exception and failed queue. The body it shows is the raw `Data`, including the overflow JSON, which is the part needed to diagnose the sender.
 - A retry from ServicePulse sends the copy back to the failed queue with the renamed attribute. The receiver reads it, but the body still starts with the overflow JSON, so the handler is likely to fail and recoverability moves the message to the error queue again. This is accepted: the fix belongs in the sender, and ServicePulse's edit and retry can correct the body.
 - Moving to the error queue and acknowledging are not atomic. If the acknowledgment fails and the cache entry is evicted or another endpoint instance receives the redelivery, the error queue gets a duplicate.
 - The error queue copy differs from the received message in one attribute name and the added fault headers. A consumer that reads the error topic without NServiceBus sees those differences.
-- A move to the error queue that keeps failing, for example because the error queue topic is missing, raises a critical error for each attempt and delays the message by 10 seconds per attempt until subscription retention expires or the critical error action stops the endpoint. A missing error queue is reported the same way whether a handler failed or the receiver could not read the message. Each unreadable message raises its own critical error every 10 seconds; the transport has no circuit breaker to combine them, and accepts this, because the same failure already raises one critical error per failed message on the `OnError` path.
+- A move to the error queue that keeps failing, for example because the error queue topic is missing, raises a critical error for each attempt and delays the message by 10 seconds per attempt until subscription retention expires, a configured dead-letter policy forwards the message (see above), or the critical error action stops the endpoint. A missing error queue is reported the same way whether a handler failed or the receiver could not read the message. Each unreadable message raises its own critical error every 10 seconds. The `ConnectionCircuitBreaker` for StreamingPull reconnects (see [Receive via SubscriberServiceApiClient's StreamingPull](2026-10-20-streaming-pull.md)) only arms on connection failures in `PullMessages`; it does not see these per-message failures, and accepts not combining them, because the same failure already raises one uncombined critical error per failed message on the `OnError` path.
 - `docs/message-headers.md` describes the overflow format and gains a section on unreadable overflow headers when this is implemented.
 
 ## Alternative approaches
@@ -54,7 +54,7 @@ This keeps the exact bytes the sender published. Rejected because ServiceControl
 
 ### Allow the message to be forwarded to dead-letter topic
 
-TODO
+The receiver could nack the message as it does today and rely on [Honor a dead-letter topic configured on a subscription](2026-11-18-dead-letter-topic.md) to move it to the error queue once `delivery_attempt` reaches `MaxDeliveryAttempts`. Rejected because it only applies to subscriptions that have a dead-letter policy; even with a policy configured, the message keeps taking a concurrency slot and logging an error on every immediate redelivery up to the limit, where moving it directly to the error queue stops both on the first delivery. Forwarding also bypasses core's error handling, so the message would reach the dead-letter topic without the fault headers this decision adds, unless combined with [Forward to the error queue's topic and convert the dead-letter attributes to fault headers](2026-11-18-dead-letter-topic.md#forward-to-the-error-queues-topic-and-convert-the-dead-letter-attributes-to-fault-headers), itself rejected there for its complexity.
 
 ### Publish to the dead-letter topic directly
 
