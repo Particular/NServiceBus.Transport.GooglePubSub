@@ -7,9 +7,9 @@ sealed class GooglePubSubTransportSettings(GooglePubSubTransportOptions options,
 {
     public string ProjectId { get; } = projectId;
     public string? ResourceNamePrefix { get; } = options.ResourceNamePrefix;
-    public long? MaxOutstandingMessages { get; } = options.MaxOutstandingMessages;
-    public long? MaxOutstandingBytes { get; } = options.MaxOutstandingBytes;
-    public TimeSpan? PublishDelay { get; } = options.PublishDelay;
+    public long? PublishBatchMaxMessages { get; } = options.PublishBatchMaxMessages;
+    public long? PublishBatchMaxBytes { get; } = options.PublishBatchMaxBytes;
+    public TimeSpan? PublishBatchDelay { get; } = options.PublishBatchDelay;
     public bool ThrowOnMissingTopicWhenPublishing { get; } = options.ThrowOnMissingTopicWhenPublishing;
     public string? ServiceEndpoint { get; } = options.ServiceEndpoint;
     public EmulatorDetection EmulatorDetection { get; } = options.EmulatorDetection;

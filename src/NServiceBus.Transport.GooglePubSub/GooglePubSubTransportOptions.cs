@@ -43,19 +43,60 @@ public sealed class GooglePubSubTransportOptions
     /// uses the client default (100 messages). Raising the value increases throughput at the cost
     /// of higher per-message latency.
     /// </summary>
-    public long? MaxOutstandingMessages { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">For values less than 1 or greater than 1,000.</exception>
+    public long? PublishBatchMaxMessages
+    {
+        get;
+        set
+        {
+            if (value is { } count)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(count, 1, nameof(PublishBatchMaxMessages));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 1_000, nameof(PublishBatchMaxMessages));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Maximum total byte size of messages accumulated before a Pub/Sub Publish RPC is sent.
     /// <c>null</c> uses the client default (1 MB).
     /// </summary>
-    public long? MaxOutstandingBytes { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">For values less than 1 or greater than 10,000,000.</exception>
+    public long? PublishBatchMaxBytes
+    {
+        get;
+        set
+        {
+            if (value is { } bytes)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1, nameof(PublishBatchMaxBytes));
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(bytes, 10_000_000, nameof(PublishBatchMaxBytes));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Maximum time to wait before flushing a partial publish batch. <c>null</c> uses the client
     /// default (10 ms). Lowering the value reduces per-message latency at the cost of throughput.
     /// </summary>
-    public TimeSpan? PublishDelay { get; set; }
+    /// <exception cref="ArgumentOutOfRangeException">For a time span that is not greater than <see cref="TimeSpan.Zero"/>.</exception>
+    public TimeSpan? PublishBatchDelay
+    {
+        get;
+        set
+        {
+            if (value is { } delay)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(delay, TimeSpan.Zero, nameof(PublishBatchDelay));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Rethrows the underlying exception when an event destination does not exist, and stops the
@@ -78,11 +119,16 @@ public sealed class GooglePubSubTransportOptions
     public string? ServiceEndpoint { get; set; }
 
     /// <summary>
-    /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default
-    /// is <see cref="EmulatorDetection.EmulatorOrProduction"/>, which checks
-    /// <c>PUBSUB_EMULATOR_HOST</c> and connects to the emulator when it is set.
+    /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default is
+    /// <see cref="EmulatorDetection.ProductionOnly"/>, which always connects to the real service and
+    /// ignores <c>PUBSUB_EMULATOR_HOST</c>. Set this to <see cref="EmulatorDetection.EmulatorOrProduction"/>
+    /// or <see cref="EmulatorDetection.EmulatorOnly"/> to use the emulator for local development or
+    /// testing. With <see cref="EmulatorDetection.EmulatorOrProduction"/>, the transport logs a warning
+    /// at startup whenever <c>PUBSUB_EMULATOR_HOST</c> is set, because the variable alone then sends every
+    /// call to an unauthenticated, unencrypted endpoint. With <see cref="EmulatorDetection.EmulatorOnly"/>,
+    /// it logs the emulator host at the information level.
     /// </summary>
-    public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.EmulatorOrProduction;
+    public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.ProductionOnly;
 
     /// <summary>
     /// Maximum total duration the transport keeps extending a received message's ack deadline while

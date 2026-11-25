@@ -3,6 +3,7 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Google.Api.Gax;
 using Google.Api.Gax.Grpc;
 using Google.Apis.Auth.OAuth2;
 using Google.Cloud.PubSub.V1;
+using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -295,9 +297,9 @@ public class PubSubClientFactoryTests
         {
             ProjectId = "project",
             EmulatorDetection = EmulatorDetection.ProductionOnly,
-            MaxOutstandingMessages = 1,
-            MaxOutstandingBytes = 1024,
-            PublishDelay = TimeSpan.FromMilliseconds(25)
+            PublishBatchMaxMessages = 1,
+            PublishBatchMaxBytes = 1024,
+            PublishBatchDelay = TimeSpan.FromMilliseconds(25)
         };
         var transport = new GooglePubSubTransport(options);
         var services = new ServiceCollection();
@@ -311,9 +313,9 @@ public class PubSubClientFactoryTests
         {
             options.ServiceEndpoint = "localhost:1";
             options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
-            options.MaxOutstandingMessages = -1;
-            options.MaxOutstandingBytes = -1;
-            options.PublishDelay = TimeSpan.FromSeconds(-1);
+            options.PublishBatchMaxMessages = 2;
+            options.PublishBatchMaxBytes = 2048;
+            options.PublishBatchDelay = TimeSpan.FromSeconds(2);
 
             var secondTopic = TopicName.FromProjectTopic("project", "second-topic");
             var second = await factory.CreatePublisherClientAsync(secondTopic).ConfigureAwait(false);
@@ -338,6 +340,45 @@ public class PubSubClientFactoryTests
 
     // gRPC logs a GrpcChannel diagnostic when the address has a path, so channel construction alone produces a log entry.
     const string LoggingEndpoint = "http://example.invalid/withpath";
+
+    // A single message never reaches a 50-message or 500,000-byte threshold on its own, so each case
+    // relies on the client's default flush timer to fire - which only happens when BuildBatchingSettings
+    // fills in the thresholds it was not asked to change.
+    [TestCase(null, null, null)]
+    [TestCase(50L, null, null)]
+    [TestCase(null, 500_000L, null)]
+    [TestCase(null, null, 25)]
+    public async Task CreatePublisherClientAsync_PublishesPromptly_RegardlessOfWhichBatchingOptionIsSet(
+        long? publishBatchMaxMessages, long? publishBatchMaxBytes, int? publishBatchDelayMilliseconds)
+    {
+        var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
+        {
+            EmulatorDetection = EmulatorDetection.ProductionOnly,
+            PublishBatchMaxMessages = publishBatchMaxMessages,
+            PublishBatchMaxBytes = publishBatchMaxBytes,
+            PublishBatchDelay = publishBatchDelayMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null
+        }, "project");
+        var services = new ServiceCollection();
+        CallInvoker invoker = new RespondingCallInvoker();
+        services.AddSingleton(invoker);
+        using var provider = services.BuildServiceProvider();
+        var factory = new PubSubClientFactory(settings, provider);
+
+        var publisher = await factory.CreatePublisherClientAsync(TopicName.FromProjectTopic("project", "topic")).ConfigureAwait(false);
+        try
+        {
+            var publish = publisher.PublishAsync(new PubsubMessage { Data = ByteString.CopyFromUtf8("x") });
+            var completed = await Task.WhenAny(publish, Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
+
+            Assert.That(completed, Is.SameAs(publish),
+                "The publish did not complete promptly - a batching option left another threshold at the API maximum, or the flush timer disabled.");
+            await publish.ConfigureAwait(false);
+        }
+        finally
+        {
+            await publisher.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
     static GooglePubSubTransportSettings Transport(string? serviceEndpoint = "localhost:1") =>
         new(new GooglePubSubTransportOptions
@@ -477,6 +518,29 @@ public class PubSubClientFactoryTests
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
                 Func<TState, Exception?, string> formatter) => categories.Add(category);
         }
+    }
+
+    // Answers only a Publish call, immediately, as PublisherClient's flush timer makes it.
+    sealed class RespondingCallInvoker : CallInvoker
+    {
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            request is PublishRequest publish
+                ? new AsyncUnaryCall<TResponse>(
+                    Task.FromResult((TResponse)(object)new PublishResponse { MessageIds = { publish.Messages.Select((_, index) => index.ToString(CultureInfo.InvariantCulture)) } }),
+                    Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => [], () => { })
+                : throw new NotSupportedException(request.GetType().Name);
+
+        public override TResponse BlockingUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            throw new NotSupportedException();
+
+        public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) =>
+            throw new NotSupportedException();
+
+        public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+            throw new NotSupportedException();
+
+        public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) =>
+            throw new NotSupportedException();
     }
 
     sealed class UnusedCallInvoker : CallInvoker

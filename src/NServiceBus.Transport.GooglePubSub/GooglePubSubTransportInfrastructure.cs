@@ -6,13 +6,14 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Transport;
 
-sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
+sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructure
 {
     readonly HostSettings hostSettings;
     readonly GooglePubSubTransportSettings settings;
@@ -37,6 +38,22 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
 
         // Raw-mode hosts may provide no service provider or one without logging. See docs/logging.md.
         var loggerFactory = serviceProvider?.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
+
+        // Under EmulatorOrProduction, a stray PUBSUB_EMULATOR_HOST silently sends every call to an
+        // unauthenticated, unencrypted endpoint, so it warns. EmulatorOnly cannot switch silently.
+        if (settings.EmulatorDetection != EmulatorDetection.ProductionOnly
+            && Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST") is { Length: > 0 } emulatorHost)
+        {
+            var logger = loggerFactory.CreateLogger<GooglePubSubTransportInfrastructure>();
+            if (settings.EmulatorDetection == EmulatorDetection.EmulatorOnly)
+            {
+                LogUsingEmulator(logger, emulatorHost);
+            }
+            else
+            {
+                LogUsingEmulatorFromEnvironment(logger, emulatorHost);
+            }
+        }
 
         dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, hostSettings.SetupInfrastructure, loggerFactory.CreateLogger<GooglePubSubMessageDispatcher>());
         Dispatcher = dispatcher;
@@ -119,9 +136,24 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         // would let PublisherClient.ShutdownAsync race an in-flight PublishAsync call on the same
         // client, which throws InvalidOperationException("Publisher already shutdown, cannot use")
         // instead of letting that message's dispatch complete.
-        await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
-        await dispatcher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
-        await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+        //
+        // Each step runs in its own finally so one step failing - most likely a receiver during a
+        // Pub/Sub outage, exactly when restarts happen - does not skip the ones after it.
+        try
+        {
+            await Task.WhenAll(Receivers.Values.Select(r => r.StopReceive(cancellationToken))).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await dispatcher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await factory.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -149,4 +181,10 @@ sealed class GooglePubSubTransportInfrastructure : TransportInfrastructure
         PubSubResourceName.Validate(transportAddress);
         return transportAddress;
     }
+
+    [LoggerMessage(LogLevel.Information, "This endpoint is connecting to the Pub/Sub emulator at '{EmulatorHost}'.")]
+    static partial void LogUsingEmulator(ILogger logger, string emulatorHost);
+
+    [LoggerMessage(LogLevel.Warning, "PUBSUB_EMULATOR_HOST is set to '{EmulatorHost}'. This endpoint is connecting to the Pub/Sub emulator, not the real service. Set EmulatorDetection to EmulatorOnly when this is intended.")]
+    static partial void LogUsingEmulatorFromEnvironment(ILogger logger, string emulatorHost);
 }

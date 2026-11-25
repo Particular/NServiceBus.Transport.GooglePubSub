@@ -138,12 +138,25 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
     {
         var builder = new SubscriberServiceApiClientBuilder
         {
-            EmulatorDetection = settings.EmulatorDetection
+            EmulatorDetection = settings.EmulatorDetection,
+            Settings = BuildSubscriberApiSettings()
         };
         ApplyCommonTransportSettings(builder);
         var client = await BuildAsync(builder, cancellationToken).ConfigureAwait(false);
         TrackOwnedChannel(builder.LastCreatedChannel);
         return client;
+    }
+
+    // Matches the client library's current default (30 minutes) explicitly, so a future library change
+    // to that default cannot silently change when SubscriptionPump must tell a healthy periodic close
+    // from a real failure. See docs/decisions/2026-10-20-streaming-pull.md.
+    static readonly TimeSpan StreamingPullExpiration = TimeSpan.FromMinutes(30);
+
+    static SubscriberServiceApiSettings BuildSubscriberApiSettings()
+    {
+        var apiSettings = SubscriberServiceApiSettings.GetDefault();
+        apiSettings.StreamingPullSettings = CallSettings.FromExpiration(Expiration.FromTimeout(StreamingPullExpiration));
+        return apiSettings;
     }
 
     // GAX sets LastCreatedChannel only for channels it creates for this builder. Pooled channels are
@@ -215,8 +228,14 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
         serviceProvider!.GetService(typeof(IEnumerable<GrpcAdapter>)) is IEnumerable<GrpcAdapter> adapters
         && adapters.Any(adapter => adapter is GrpcNetClientAdapter or GrpcCoreAdapter);
 
+    // A null threshold here does not mean "use the client default": PublisherClient treats a null
+    // count or byte threshold as the API maximum, and a null delay as no flush timer at all. Setting
+    // only one of the three options therefore has to fill in the other two from the client default.
     BatchingSettings? BuildBatchingSettings() =>
-        settings.MaxOutstandingMessages.HasValue || settings.MaxOutstandingBytes.HasValue || settings.PublishDelay.HasValue
-            ? new BatchingSettings(settings.MaxOutstandingMessages, settings.MaxOutstandingBytes, settings.PublishDelay)
+        settings.PublishBatchMaxMessages.HasValue || settings.PublishBatchMaxBytes.HasValue || settings.PublishBatchDelay.HasValue
+            ? new BatchingSettings(
+                settings.PublishBatchMaxMessages ?? PublisherClient.DefaultBatchingSettings.ElementCountThreshold,
+                settings.PublishBatchMaxBytes ?? PublisherClient.DefaultBatchingSettings.ByteCountThreshold,
+                settings.PublishBatchDelay ?? PublisherClient.DefaultBatchingSettings.DelayThreshold)
             : null;
 }

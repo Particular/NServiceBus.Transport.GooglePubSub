@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Api.Gax;
 using NServiceBus;
 using NServiceBus.Transport;
 using NServiceBus.TransportTests;
@@ -24,7 +25,8 @@ public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportI
             throw new InvalidOperationException("envvar GOOGLE_CLOUD_PROJECT not set");
         }
 
-        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId });
+        // Opts in to PUBSUB_EMULATOR_HOST, since a local/CI run may point these tests at the emulator.
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, EmulatorDetection = EmulatorDetection.EmulatorOrProduction });
 
         return transport;
     }

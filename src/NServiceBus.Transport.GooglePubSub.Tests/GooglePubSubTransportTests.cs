@@ -50,7 +50,7 @@ public class GooglePubSubTransportTests
         var config = BuildConfig(new Dictionary<string, string?>
         {
             ["GooglePubSub:ProjectId"] = "my-project",
-            ["GooglePubSub:PublishDelay"] = "00:00:00.025"
+            ["GooglePubSub:PublishBatchDelay"] = "00:00:00.025"
         });
 
         var options = config.GetSection("GooglePubSub").Get<GooglePubSubTransportOptions>();
@@ -62,7 +62,7 @@ public class GooglePubSubTransportTests
         {
             Assert.That(options, Is.Not.Null);
             Assert.That(settings.ProjectId, Is.EqualTo("my-project"));
-            Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+            Assert.That(settings.PublishBatchDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
         });
     }
 
@@ -101,9 +101,9 @@ public class GooglePubSubTransportTests
         options.ResourceNamePrefix = "another-prefix-";
         options.ServiceEndpoint = "localhost:8085";
         options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
-        options.MaxOutstandingMessages = 10;
-        options.MaxOutstandingBytes = 1024;
-        options.PublishDelay = TimeSpan.FromSeconds(1);
+        options.PublishBatchMaxMessages = 10;
+        options.PublishBatchMaxBytes = 1024;
+        options.PublishBatchDelay = TimeSpan.FromSeconds(1);
         options.ThrowOnMissingTopicWhenPublishing = false;
         options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
 
@@ -124,9 +124,9 @@ public class GooglePubSubTransportTests
             ["ThrowOnMissingTopicWhenPublishing"] = "false",
             ["ServiceEndpoint"] = "localhost:8085",
             ["EmulatorDetection"] = "EmulatorOnly",
-            ["MaxOutstandingMessages"] = "10",
-            ["MaxOutstandingBytes"] = "1024",
-            ["PublishDelay"] = "00:00:01",
+            ["PublishBatchMaxMessages"] = "10",
+            ["PublishBatchMaxBytes"] = "1024",
+            ["PublishBatchDelay"] = "00:00:01",
             ["MaxAutoLeaseRenewalDuration"] = "00:30:00"
         }).Bind(options);
 
@@ -160,9 +160,9 @@ public class GooglePubSubTransportTests
         options.ResourceNamePrefix = "another-prefix-";
         options.ServiceEndpoint = "localhost:8085";
         options.EmulatorDetection = EmulatorDetection.EmulatorOnly;
-        options.MaxOutstandingMessages = 10;
-        options.MaxOutstandingBytes = 1024;
-        options.PublishDelay = TimeSpan.FromSeconds(1);
+        options.PublishBatchMaxMessages = 10;
+        options.PublishBatchMaxBytes = 1024;
+        options.PublishBatchDelay = TimeSpan.FromSeconds(1);
         options.ThrowOnMissingTopicWhenPublishing = false;
         options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
 
@@ -175,9 +175,9 @@ public class GooglePubSubTransportTests
             Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
             Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
-            Assert.That(settings.MaxOutstandingMessages, Is.EqualTo(50));
-            Assert.That(settings.MaxOutstandingBytes, Is.EqualTo(524_288));
-            Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+            Assert.That(settings.PublishBatchMaxMessages, Is.EqualTo(50));
+            Assert.That(settings.PublishBatchMaxBytes, Is.EqualTo(524_288));
+            Assert.That(settings.PublishBatchDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
             Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(1)));
         });
     }
@@ -226,17 +226,71 @@ public class GooglePubSubTransportTests
         Assert.That(options.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(12)));
     }
 
+    [TestCase(0L)]
+    [TestCase(-1L)]
+    public void PublishBatchMaxMessages_LessThanOne_Throws(long count) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { PublishBatchMaxMessages = count });
+
+    [Test]
+    public void PublishBatchMaxMessages_GreaterThanOneThousand_Throws() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { PublishBatchMaxMessages = 1_001 });
+
+    [TestCase(1L)]
+    [TestCase(1_000L)]
+    public void PublishBatchMaxMessages_WithinRange_IsAllowed(long count)
+    {
+        var options = new GooglePubSubTransportOptions { PublishBatchMaxMessages = count };
+
+        Assert.That(options.PublishBatchMaxMessages, Is.EqualTo(count));
+    }
+
+    [TestCase(0L)]
+    [TestCase(-1L)]
+    public void PublishBatchMaxBytes_LessThanOne_Throws(long bytes) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { PublishBatchMaxBytes = bytes });
+
+    [Test]
+    public void PublishBatchMaxBytes_GreaterThanTenMillion_Throws() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { PublishBatchMaxBytes = 10_000_001 });
+
+    [TestCase(1L)]
+    [TestCase(10_000_000L)]
+    public void PublishBatchMaxBytes_WithinRange_IsAllowed(long bytes)
+    {
+        var options = new GooglePubSubTransportOptions { PublishBatchMaxBytes = bytes };
+
+        Assert.That(options.PublishBatchMaxBytes, Is.EqualTo(bytes));
+    }
+
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void PublishBatchDelay_NotPositive_Throws(int seconds) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { PublishBatchDelay = TimeSpan.FromSeconds(seconds) });
+
+    [Test]
+    public void PublishBatchDelay_Positive_IsAllowed()
+    {
+        var options = new GooglePubSubTransportOptions { PublishBatchDelay = TimeSpan.FromMilliseconds(1) };
+
+        Assert.That(options.PublishBatchDelay, Is.EqualTo(TimeSpan.FromMilliseconds(1)));
+    }
+
     static void AssertDefaults(GooglePubSubTransportSettings settings, string expectedProjectId = "default-project") =>
         Assert.Multiple(() =>
         {
             Assert.That(settings.ProjectId, Is.EqualTo(expectedProjectId));
             Assert.That(settings.ResourceNamePrefix, Is.Null);
-            Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.EmulatorOrProduction));
+            Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
             Assert.That(settings.ServiceEndpoint, Is.Null);
             Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.False);
-            Assert.That(settings.MaxOutstandingMessages, Is.Null);
-            Assert.That(settings.MaxOutstandingBytes, Is.Null);
-            Assert.That(settings.PublishDelay, Is.Null);
+            Assert.That(settings.PublishBatchMaxMessages, Is.Null);
+            Assert.That(settings.PublishBatchMaxBytes, Is.Null);
+            Assert.That(settings.PublishBatchDelay, Is.Null);
             Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.Null);
         });
 
@@ -248,9 +302,9 @@ public class GooglePubSubTransportTests
             Assert.That(settings.ThrowOnMissingTopicWhenPublishing, Is.True);
             Assert.That(settings.ServiceEndpoint, Is.EqualTo("pubsub.europe-west1.rep.googleapis.com"));
             Assert.That(settings.EmulatorDetection, Is.EqualTo(EmulatorDetection.ProductionOnly));
-            Assert.That(settings.MaxOutstandingMessages, Is.EqualTo(50));
-            Assert.That(settings.MaxOutstandingBytes, Is.EqualTo(524_288));
-            Assert.That(settings.PublishDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
+            Assert.That(settings.PublishBatchMaxMessages, Is.EqualTo(50));
+            Assert.That(settings.PublishBatchMaxBytes, Is.EqualTo(524_288));
+            Assert.That(settings.PublishBatchDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
             Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(1)));
         });
 
@@ -261,9 +315,9 @@ public class GooglePubSubTransportTests
         ["ThrowOnMissingTopicWhenPublishing"] = "true",
         ["ServiceEndpoint"] = "pubsub.europe-west1.rep.googleapis.com",
         ["EmulatorDetection"] = "ProductionOnly",
-        ["MaxOutstandingMessages"] = "50",
-        ["MaxOutstandingBytes"] = "524288",
-        ["PublishDelay"] = "00:00:00.025",
+        ["PublishBatchMaxMessages"] = "50",
+        ["PublishBatchMaxBytes"] = "524288",
+        ["PublishBatchDelay"] = "00:00:00.025",
         ["MaxAutoLeaseRenewalDuration"] = "01:00:00"
     });
 

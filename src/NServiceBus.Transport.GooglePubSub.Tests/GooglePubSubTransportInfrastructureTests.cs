@@ -4,6 +4,9 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
+using Google.Api.Gax;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 
 [TestFixture]
@@ -72,11 +75,94 @@ public class GooglePubSubTransportInfrastructureTests
         Assert.That(infrastructure.SendingAddresses, Is.EqualTo(new[] { "dev-audit" }));
     }
 
-    static async Task<GooglePubSubTransportInfrastructure> CreateInfrastructure(string? resourceNamePrefix, CancellationToken cancellationToken, ReceiveSettings[]? receiverSettings = null, string[]? sendingAddresses = null)
+    [Test]
+    public async Task Constructor_EmulatorHostSetAndNotProductionOnly_LogsWarning()
+    {
+        var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
+        Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", "localhost:8085");
+        try
+        {
+            var logger = new CapturingLogger();
+            await CreateInfrastructure(resourceNamePrefix: null, CancellationToken.None,
+                emulatorDetection: EmulatorDetection.EmulatorOrProduction, logger: logger).ConfigureAwait(false);
+
+            Assert.That(logger.Warnings, Has.Some.Contains("PUBSUB_EMULATOR_HOST"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", original);
+        }
+    }
+
+    [Test]
+    public async Task Constructor_EmulatorHostSetAndEmulatorOnly_LogsInformationNotWarning()
+    {
+        var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
+        Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", "localhost:8085");
+        try
+        {
+            var logger = new CapturingLogger();
+            await CreateInfrastructure(resourceNamePrefix: null, CancellationToken.None,
+                emulatorDetection: EmulatorDetection.EmulatorOnly, logger: logger).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(logger.Information, Has.Some.Contains("localhost:8085"));
+                Assert.That(logger.Warnings, Is.Empty);
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", original);
+        }
+    }
+
+    [Test]
+    public async Task Constructor_EmulatorHostSetButProductionOnly_DoesNotLogWarning()
+    {
+        var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
+        Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", "localhost:8085");
+        try
+        {
+            var logger = new CapturingLogger();
+            await CreateInfrastructure(resourceNamePrefix: null, CancellationToken.None,
+                emulatorDetection: EmulatorDetection.ProductionOnly, logger: logger).ConfigureAwait(false);
+
+            Assert.That(logger.Warnings, Is.Empty);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", original);
+        }
+    }
+
+    [Test]
+    public async Task Constructor_EmulatorHostNotSet_DoesNotLogWarning()
+    {
+        var logger = new CapturingLogger();
+        await CreateInfrastructure(resourceNamePrefix: null, CancellationToken.None,
+            emulatorDetection: EmulatorDetection.EmulatorOrProduction, logger: logger).ConfigureAwait(false);
+
+        Assert.That(logger.Warnings, Is.Empty);
+    }
+
+    static async Task<GooglePubSubTransportInfrastructure> CreateInfrastructure(string? resourceNamePrefix, CancellationToken cancellationToken, ReceiveSettings[]? receiverSettings = null, string[]? sendingAddresses = null, EmulatorDetection? emulatorDetection = null, ILogger? logger = null)
     {
         var options = new GooglePubSubTransportOptions { ProjectId = "project", ResourceNamePrefix = resourceNamePrefix };
+        if (emulatorDetection is { } detection)
+        {
+            options.EmulatorDetection = detection;
+        }
+
         var settings = await new GooglePubSubTransport(options).CreateSettings(cancellationToken).ConfigureAwait(false);
         var hostSettings = new HostSettings("endpoint", string.Empty, new StartupDiagnosticEntries(), (_, _, _) => { }, true);
+
+        if (logger is not null)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<ILoggerFactory>(new LoggerFactory([(ILoggerProvider)logger]));
+            hostSettings.ServiceProvider = services.BuildServiceProvider();
+        }
 
         return new GooglePubSubTransportInfrastructure(settings, new PubSubEventTopology(), hostSettings, receiverSettings ?? [], sendingAddresses ?? []);
     }

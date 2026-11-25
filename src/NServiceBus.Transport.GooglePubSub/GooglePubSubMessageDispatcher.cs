@@ -45,7 +45,10 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         {
             await publisher.ShutdownAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
         {
             LogPublisherShutdownFailed(logger, ex);
         }

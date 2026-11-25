@@ -35,9 +35,9 @@ public class GooglePubSubTransport : TransportDefinition
         {
             ProjectId = options.ProjectId,
             ResourceNamePrefix = options.ResourceNamePrefix,
-            MaxOutstandingMessages = options.MaxOutstandingMessages,
-            MaxOutstandingBytes = options.MaxOutstandingBytes,
-            PublishDelay = options.PublishDelay,
+            PublishBatchMaxMessages = options.PublishBatchMaxMessages,
+            PublishBatchMaxBytes = options.PublishBatchMaxBytes,
+            PublishBatchDelay = options.PublishBatchDelay,
             ThrowOnMissingTopicWhenPublishing = options.ThrowOnMissingTopicWhenPublishing,
             ServiceEndpoint = options.ServiceEndpoint,
             EmulatorDetection = options.EmulatorDetection,
