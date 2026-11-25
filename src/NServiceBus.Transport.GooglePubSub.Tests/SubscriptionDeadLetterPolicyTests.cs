@@ -58,12 +58,18 @@ public class SubscriptionDeadLetterPolicyTests
     }
 
     [Test]
-    public void ForDelivery_WithoutCoreSettings_HasNoRequiredDeliveryAttempts()
+    public void ForDelivery_WithoutCoreSettings_LeavesTheLastDeliveryToPubSub()
     {
-        var policy = CreatePolicy(new CapturingLogger(), defaultPolicyRetries: null);
+        var logger = new CapturingLogger();
+        var policy = CreatePolicy(logger, defaultPolicyRetries: null);
         policy.Configure("input", WithDeadLetterPolicy(5));
 
-        Assert.That(policy.ForDelivery("input", 5), Is.EqualTo(new LastDelivery("input", 5, null)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(policy.ForDelivery("input", 5), Is.Null);
+            Assert.That(policy.ForDelivery("input", 6), Is.Null);
+            Assert.That(logger.Warnings, Has.Exactly(1).Contains("did not forward"), "The missing roles warning does not need core settings");
+        });
     }
 
     [Test]

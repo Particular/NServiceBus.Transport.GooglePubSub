@@ -6,5 +6,5 @@ namespace Transport.GooglePubSub;
 /// </summary>
 /// <param name="SubscriptionId">The subscription the message was received from.</param>
 /// <param name="MaxDeliveryAttempts">The subscription's <c>MaxDeliveryAttempts</c>.</param>
-/// <param name="RequiredDeliveryAttempts">The delivery attempts core's default policy needs, or <c>null</c> without core settings.</param>
-sealed record LastDelivery(string SubscriptionId, int MaxDeliveryAttempts, int? RequiredDeliveryAttempts);
+/// <param name="RequiredDeliveryAttempts">The delivery attempts core's default policy needs.</param>
+sealed record LastDelivery(string SubscriptionId, int MaxDeliveryAttempts, int RequiredDeliveryAttempts);

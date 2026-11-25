@@ -102,6 +102,8 @@ The receiver reads the dead-letter policy together with the subscription's reten
 
 On the delivery whose attempt count reaches `MaxDeliveryAttempts`, the transport moves a failing message to the error queue with fault headers instead of retrying it, and logs a warning that names the retry it skipped. With the default policy and `MaxDeliveryAttempts` of 5, a failing message gets 4 immediate retries and no delayed retries. Set `MaxDeliveryAttempts` to at least the number of attempts the policy needs, so that failing messages get every configured retry.
 
+In raw mode, the host has no recoverability policy, and the transport does not act on the last delivery. Pub/Sub forwards a message to the dead-letter topic after `MaxDeliveryAttempts` attempts.
+
 Some releases use an attempt without a failure: a message waiting for a concurrency slot when the endpoint stops, a handler that runs past `MaxAutoLeaseRenewalDuration`, and an acknowledgment that fails. When one of them uses the last attempt, Pub/Sub forwards the message to the dead-letter topic. Set `MaxDeliveryAttempts` above the number the policy needs when endpoints stop often or handlers run close to the renewal cap.
 
 Google describes the attempt count as approximate and forwarding as best effort. Pub/Sub can forward a message after fewer attempts than `MaxDeliveryAttempts`, and the count can drop back, which delays the move to the error queue.

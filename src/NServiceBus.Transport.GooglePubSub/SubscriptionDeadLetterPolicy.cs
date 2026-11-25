@@ -40,7 +40,7 @@ sealed class SubscriptionDeadLetterPolicy(SatelliteErrorQueue errorQueue, ILogge
 
     /// <summary>
     /// Returns the last delivery marker when <paramref name="deliveryAttempt"/> is at least the subscription's
-    /// <c>MaxDeliveryAttempts</c>, or <c>null</c> when the subscription has no dead-letter policy.
+    /// <c>MaxDeliveryAttempts</c>, or <c>null</c> when the subscription has no dead-letter policy or the host runs in raw mode.
     /// </summary>
     public LastDelivery? ForDelivery(string subscriptionId, int deliveryAttempt)
     {
@@ -55,7 +55,8 @@ sealed class SubscriptionDeadLetterPolicy(SatelliteErrorQueue errorQueue, ILogge
             DeadLetterLog.MissingRoles(logger, subscriptionId, deliveryAttempt, max);
         }
 
-        return new LastDelivery(subscriptionId, max, defaultPolicyRetries?.DeliveryAttempts);
+        // A raw-mode host has no recoverability policy, so Pub/Sub applies the dead-letter policy on its own.
+        return defaultPolicyRetries is { } retries ? new LastDelivery(subscriptionId, max, retries.DeliveryAttempts) : null;
     }
 
     /// <summary>
