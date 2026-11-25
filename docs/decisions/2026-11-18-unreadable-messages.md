@@ -8,7 +8,7 @@ In this transport only one step runs before `MessageContext` exists and can fail
 
 `MessageProcessor.Process` does not catch that exception. `SubscriptionPump.ProcessMessage` logs it at `Error` and completes the message with an ack deadline of 0. Pub/Sub redelivers the message immediately, and the cycle repeats until subscription retention expires, which is 7 days with the subscription the installer creates. Each cycle logs an error and takes a concurrency slot.
 
-Pub/Sub has a [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures), configured per subscription with `DeadLetterPolicy`. The subscriber API has no call that dead-letters a given message. Pub/Sub forwards a message itself after `MaxDeliveryAttempts` delivery attempts, 5 to 100 with a default of 5, and adds the `CloudPubSubDeadLetterSource*` attributes that identify the source subscription. Google describes the count as approximate and forwarding as best effort. Pub/Sub forwards a message only when its service account has publisher and subscriber roles for the dead-letter topic. Without them, it still counts attempts but does not forward: in [measurements](../appendices/dead-letter-delivery-attempts.md), `delivery_attempt` rose above `MaxDeliveryAttempts` and the message kept returning. Each received message carries the count in `delivery_attempt`, which is 0 when the subscription has no dead-letter policy. This decision assumes [Honor a dead-letter topic configured on a subscription](2026-11-18-dead-letter-topic.md), proposed in [#56](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/56), which supports a dead-letter topic that the user configures.
+Pub/Sub has an optional [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) feature which this decision assumes will be [honoured](2026-11-18-dead-letter-topic.md) as proposed in [#56](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/56).
 
 A failed dispatch to the error queue raises a critical error in the transport's other paths that move a message there. When core's move to the error queue fails inside `OnError`, `MessageProcessor` raises a critical error, as core's [recoverability contract](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#when-onerror-throws) requires. The satellite fallback described in [Delay retries by setting the ack deadline](2026-10-15-delayed-retries-ack-deadline.md) does the same.
 
@@ -16,19 +16,7 @@ ServiceControl reads the error queue through this transport's receiver; see [Car
 
 ## Decision
 
-When `FromPubsubMessage` throws, the receiver does not call `OnMessage` or `OnError`. It sends the message to the subscription's dead-letter topic when the subscription has one, and to the endpoint's error queue otherwise.
-
-### Subscription with a dead-letter policy
-
-The receiver reads `DeadLetterPolicy` when it reads the subscription before starting its pump, as described in [Honor a dead-letter topic configured on a subscription](2026-11-18-dead-letter-topic.md).
-
-- The receiver nacks the message with an ack deadline of 0, so Pub/Sub forwards it after `MaxDeliveryAttempts` delivery attempts. The transport does not publish to the dead-letter topic itself.
-- The receiver logs each attempt at `Warning`, with the native message ID, the subscription, `delivery_attempt`, and the exception. It logs at `Error` when `delivery_attempt` reaches `MaxDeliveryAttempts`, which is the attempt after which Pub/Sub forwards the message.
-- When `delivery_attempt` is greater than `MaxDeliveryAttempts`, Pub/Sub did not forward the message after its last attempt, which points to missing roles for its service account. The receiver logs a warning that names the subscription and the roles, and moves the message to the error queue as described below.
-
-### Subscription without a dead-letter policy
-
-The receiver moves the message to the endpoint's error queue and acknowledges it.
+When `FromPubsubMessage` throws, the receiver does not call `OnMessage` or `OnError`. It sends the message directly to the endpoint's error queue.
 
 The copy is a regular message of this transport, sent through `GooglePubSubMessageDispatcher`:
 
@@ -49,28 +37,24 @@ When the acknowledgment fails after a successful move, the receiver records the 
 
 ## Consequences
 
-- A user who configures a dead-letter topic finds unreadable messages in it, next to any other message Pub/Sub could not deliver. The message is the one the sender published, with the `CloudPubSubDeadLetterSource*` attributes added, so it keeps the attribute the receiver could not read.
-- Messages in the dead-letter topic do not appear in ServicePulse. Users must attach a subscription to the dead-letter topic and monitor it; Pub/Sub loses messages published to a topic without subscriptions. [Honor a dead-letter topic configured on a subscription](2026-11-18-dead-letter-topic.md) has the same consequence for the topology documentation.
-- With a dead-letter policy, an unreadable message is redelivered immediately up to `MaxDeliveryAttempts` times, at most 100, before Pub/Sub forwards it. Each attempt takes a concurrency slot and logs a warning. Because Google treats the count as approximate, the number of attempts can differ from `MaxDeliveryAttempts`.
-- The endpoint needs no permission on the dead-letter topic. Pub/Sub's service account needs the roles Google lists, which deployment grants.
-- The fallback to the error queue relies on `delivery_attempt` exceeding `MaxDeliveryAttempts` when Pub/Sub's service account lacks the roles, as the [measurements](../appendices/dead-letter-delivery-attempts.md) against Google Cloud show. The message is redelivered `MaxDeliveryAttempts` times before the fallback applies. The measurements used unary `Pull` with one subscriber, and the count dropped back once, which delays the fallback by the attempts lost.
-- Without a dead-letter policy, an unreadable message reaches the error queue after one delivery, and stops taking concurrency slots and log volume.
+- If a dead-letter topic is configured, it is ignored since the unreadable message is always moved to the error queue. This is accepted as sending the message through the dead-letter look will not change its status of "unreadable" - it will always fail.
+- An unreadable message reaches the error queue after one delivery, and stops taking concurrency slots and log volume.
 - ServicePulse shows an error queue copy with its exception and failed queue. The body it shows is the raw `Data`, including the overflow JSON, which is the part needed to diagnose the sender.
 - A retry from ServicePulse sends the copy back to the failed queue with the renamed attribute. The receiver reads it, but the body still starts with the overflow JSON, so the handler is likely to fail and recoverability moves the message to the error queue again. This is accepted: the fix belongs in the sender, and ServicePulse's edit and retry can correct the body.
-- Moving to the error queue and acknowledging are not atomic. If the acknowledgment fails and the cache entry is evicted or another endpoint instance receives the redelivery, the error queue gets a duplicate. Forwarding to the dead-letter topic is done by Pub/Sub and has no such step in the transport.
+- Moving to the error queue and acknowledging are not atomic. If the acknowledgment fails and the cache entry is evicted or another endpoint instance receives the redelivery, the error queue gets a duplicate.
 - The error queue copy differs from the received message in one attribute name and the added fault headers. A consumer that reads the error topic without NServiceBus sees those differences.
 - A move to the error queue that keeps failing, for example because the error queue topic is missing, raises a critical error for each attempt and delays the message by 10 seconds per attempt until subscription retention expires or the critical error action stops the endpoint. A missing error queue is reported the same way whether a handler failed or the receiver could not read the message. Each unreadable message raises its own critical error every 10 seconds; the transport has no circuit breaker to combine them, and accepts this, because the same failure already raises one critical error per failed message on the `OnError` path.
 - `docs/message-headers.md` describes the overflow format and gains a section on unreadable overflow headers when this is implemented.
 
 ## Alternative approaches
 
-### Always move to the error queue
-
-The receiver would ignore a configured dead-letter topic and always use the error queue. Every unreadable message would then appear in ServicePulse, and the transport would not depend on Pub/Sub's IAM roles or on how Pub/Sub counts `delivery_attempt`. Rejected because a dead-letter topic is the user's configured destination for messages that subscribers cannot process. Core's contract allows either destination.
-
 ### Copy the message unchanged to the error queue
 
 This keeps the exact bytes the sender published. Rejected because ServiceControl reads the error queue through this transport's receiver, which would fail on the same attribute. The message would leave the endpoint's queue but would not appear in ServicePulse.
+
+### Allow the message to be forwarded to dead-letter topic
+
+TODO
 
 ### Publish to the dead-letter topic directly
 
