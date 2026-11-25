@@ -11,7 +11,7 @@ It is part of the [Particular Service Platform](https://particular.net/service-p
 - [.NET SDK](https://dotnet.microsoft.com/download) matching the version in [global.json](global.json)
 - [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
 - [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell), to run the cleanup script
-- A Google Cloud project with the Pub/Sub API enabled, where your account can create and delete topics and subscriptions
+- A Google Cloud project with the Pub/Sub API enabled, where your account can create and delete topics and subscriptions, set their IAM policies, and read the project's number. The dead-letter topic acceptance test grants roles to Pub/Sub's service account on the resources it creates. Pub/Sub Admin (`roles/pubsub.admin`) and Browser (`roles/browser`) grant these permissions.
 
 ### Running the tests
 
