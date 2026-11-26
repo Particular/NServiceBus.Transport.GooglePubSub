@@ -24,10 +24,6 @@ sealed partial class SubscriptionPump
     static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
     static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(30);
 
-    // Keepalive replies make a working stream healthy long before this; the threshold only covers a
-    // stream that receives nothing. See docs/decisions/2026-10-20-streaming-pull.md.
-    static readonly TimeSpan HealthyStreamThreshold = TimeSpan.FromSeconds(60);
-
     // Matches Google's SubscriberClient. See docs/decisions/2026-10-20-streaming-pull.md.
     static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(30);
     const long KeepAliveProtocolVersion = 1;
@@ -137,7 +133,7 @@ sealed partial class SubscriptionPump
             }
             catch (Exception ex)
             {
-                if (health.WasHealthy)
+                if (health.ReceivedResponse)
                 {
                     // Google's client resets its retry state the same way: on anything the stream
                     // delivers, not on a specific close status. See docs/decisions/2026-10-20-streaming-pull.md.
@@ -426,17 +422,13 @@ sealed partial class SubscriptionPump
     static bool IsUnrecoverable(Exception exception) =>
         exception is RpcException { StatusCode: StatusCode.NotFound or StatusCode.PermissionDenied or StatusCode.FailedPrecondition };
 
-    // A stream counts as healthy once it delivers a response, or stays open past HealthyStreamThreshold
-    // even with none - an idle subscription's stream is still recycled on Pub/Sub's own schedule.
+    // A stream counts as healthy only once it delivers a response, a keepalive reply included; time
+    // alone does not count. See docs/decisions/2026-10-20-streaming-pull.md.
     sealed class StreamHealth
     {
-        readonly DateTimeOffset opened = DateTimeOffset.UtcNow;
-
         public bool ReceivedResponse { get; private set; }
 
         public void MarkResponseReceived() => ReceivedResponse = true;
-
-        public bool WasHealthy => ReceivedResponse || DateTimeOffset.UtcNow - opened >= HealthyStreamThreshold;
     }
 
     // Arms on the first failure of a stream that never becomes healthy; Reset disarms it. Raises the
