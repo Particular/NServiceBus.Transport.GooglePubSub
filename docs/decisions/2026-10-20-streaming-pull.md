@@ -121,7 +121,7 @@ sequenceDiagram
 
 The pump does not complete a message that reaches the `MaxAutoLeaseRenewalDuration` cap. It stops renewing the lease and logs a warning once, so Pub/Sub may redeliver the message after the current deadline expires, even while the handler is still running.
 
-Implemented in [pull request #24](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/24). Stream health, keepalives, and the critical error were added in [pull request #64](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/64).
+Implemented in [pull request #24](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/24). Stream health, keepalives, and the critical error were added in [pull request #64](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/64). Response-only health and silent-stream detection were added in [pull request #66](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/66).
 
 ## Consequences
 
