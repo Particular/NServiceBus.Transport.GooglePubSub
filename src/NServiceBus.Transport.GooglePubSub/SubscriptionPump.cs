@@ -3,6 +3,7 @@ namespace Transport.GooglePubSub;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,8 +25,9 @@ sealed partial class SubscriptionPump
     static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
     static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(30);
 
-    // Matches Google's SubscriberClient. See docs/decisions/2026-10-20-streaming-pull.md.
+    // Both match Google's SubscriberClient. See docs/decisions/2026-10-20-streaming-pull.md.
     static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan KeepAliveResponseTimeout = TimeSpan.FromSeconds(15);
     const long KeepAliveProtocolVersion = 1;
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
@@ -37,6 +39,7 @@ sealed partial class SubscriptionPump
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
     readonly TimeSpan keepAliveInterval;
+    readonly TimeSpan silenceTimeout;
     readonly TimeProvider timeProvider;
     readonly ConnectionCircuitBreaker circuitBreaker;
 
@@ -67,6 +70,7 @@ sealed partial class SubscriptionPump
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
+        silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
     }
@@ -114,12 +118,16 @@ sealed partial class SubscriptionPump
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            var health = new StreamHealth();
+            using var health = new StreamHealth(silenceTimeout, timeProvider);
+            Exception? failure = null;
             try
             {
                 await RunStream(health, cancellationToken).ConfigureAwait(false);
-                backoff = TimeSpan.Zero;
-                circuitBreaker.Reset();
+
+                if (!health.ReceivedResponse)
+                {
+                    failure = new EndOfStreamException("The StreamingPull stream ended without delivering a response.");
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -131,49 +139,63 @@ sealed partial class SubscriptionPump
             {
                 return;
             }
+            // Checked before ReceivedResponse, because a stream that went silent usually delivered keepalive replies first.
+            catch (Exception ex) when (health.WentSilent)
+            {
+                failure = new TimeoutException($"The StreamingPull stream received no response for {silenceTimeout}.", ex);
+            }
+            catch (Exception ex) when (health.ReceivedResponse)
+            {
+                // Google's client resets its retry state the same way: on anything the stream
+                // delivers, not on a specific close status. See docs/decisions/2026-10-20-streaming-pull.md.
+                LogStreamEndedAfterBecomingHealthy(logger, ex, subscriptionName.SubscriptionId);
+            }
             catch (Exception ex)
             {
-                if (health.ReceivedResponse)
-                {
-                    // Google's client resets its retry state the same way: on anything the stream
-                    // delivers, not on a specific close status. See docs/decisions/2026-10-20-streaming-pull.md.
-                    backoff = TimeSpan.Zero;
-                    LogStreamEndedAfterBecomingHealthy(logger, ex, subscriptionName.SubscriptionId);
-                    circuitBreaker.Reset();
-                }
-                else
-                {
-                    backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxReconnectBackoff.Ticks));
+                failure = ex;
+            }
 
-                    if (IsUnrecoverable(ex))
-                    {
-                        LogStreamFailedUnrecoverably(logger, ex, subscriptionName.SubscriptionId, backoff);
-                    }
-                    else
-                    {
-                        LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
-                    }
+            if (failure is null)
+            {
+                backoff = TimeSpan.Zero;
+                circuitBreaker.Reset();
+                continue;
+            }
 
-                    circuitBreaker.OnFailure(ex, cancellationToken);
-                }
+            backoff = backoff == TimeSpan.Zero ? TimeSpan.FromSeconds(1) : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxReconnectBackoff.Ticks));
 
-                try
-                {
-                    await Task.Delay(backoff, timeProvider, cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
+            if (health.WentSilent)
+            {
+                LogStreamWentSilent(logger, failure, subscriptionName.SubscriptionId, silenceTimeout, backoff);
+            }
+            else if (IsUnrecoverable(failure))
+            {
+                LogStreamFailedUnrecoverably(logger, failure, subscriptionName.SubscriptionId, backoff);
+            }
+            else
+            {
+                LogStreamFailed(logger, failure, subscriptionName.SubscriptionId, backoff);
+            }
+
+            circuitBreaker.OnFailure(failure, cancellationToken);
+
+            try
+            {
+                await Task.Delay(backoff, timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
             }
         }
     }
 
-    // Returns normally when the response stream ends cleanly; the caller reconnects without backoff.
-    // An exception after the stream becomes healthy is treated the same way; see PullMessages.
+    // Ends when the response stream ends, fails, or goes silent; PullMessages uses the StreamHealth to
+    // decide whether to back off.
     async Task RunStream(StreamHealth health, CancellationToken cancellationToken)
     {
-        using var stream = client.StreamingPull(CallSettings.FromCancellationToken(cancellationToken));
+        using var streamCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, health.SilenceToken);
+        using var stream = client.StreamingPull(CallSettings.FromCancellationToken(streamCancellation.Token));
 
         // Completion and renewal use unary RPCs, so only this request and keepalives go on the stream; see
         // docs/decisions/2026-10-20-streaming-pull.md.
@@ -186,13 +208,15 @@ sealed partial class SubscriptionPump
             ProtocolVersion = KeepAliveProtocolVersion
         }).ConfigureAwait(false);
 
+        health.MarkInitialRequestWritten();
+
         // Starts only after the initial write completes, because a gRPC stream allows one write at a time.
-        using var keepAliveCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var keepAliveCancellation = CancellationTokenSource.CreateLinkedTokenSource(streamCancellation.Token);
         var keepAlive = SendKeepAlives(stream, keepAliveCancellation.Token);
 
         try
         {
-            await foreach (var response in stream.GetResponseStream().WithCancellation(cancellationToken).ConfigureAwait(false))
+            await foreach (var response in stream.GetResponseStream().WithCancellation(streamCancellation.Token).ConfigureAwait(false))
             {
                 health.MarkResponseReceived();
 
@@ -423,15 +447,31 @@ sealed partial class SubscriptionPump
         exception is RpcException { StatusCode: StatusCode.NotFound or StatusCode.PermissionDenied or StatusCode.FailedPrecondition };
 
     // A stream counts as healthy only once it delivers a response, a keepalive reply included; time
-    // alone does not count. See docs/decisions/2026-10-20-streaming-pull.md.
-    sealed class StreamHealth
+    // alone does not count. A stream that then delivers nothing for silenceTimeout is treated as dead.
+    // See docs/decisions/2026-10-20-streaming-pull.md.
+    sealed class StreamHealth(TimeSpan silenceTimeout, TimeProvider timeProvider) : IDisposable
     {
+        readonly CancellationTokenSource silence = new(Timeout.InfiniteTimeSpan, timeProvider);
+
         public bool ReceivedResponse { get; private set; }
 
-        public void MarkResponseReceived() => ReceivedResponse = true;
+        public CancellationToken SilenceToken => silence.Token;
+
+        public bool WentSilent => silence.IsCancellationRequested;
+
+        // Starts the silence timeout only once the connection is up, so time spent connecting does not count.
+        public void MarkInitialRequestWritten() => silence.CancelAfter(silenceTimeout);
+
+        public void MarkResponseReceived()
+        {
+            ReceivedResponse = true;
+            silence.CancelAfter(silenceTimeout);
+        }
+
+        public void Dispose() => silence.Dispose();
     }
 
-    // Arms on the first failure of a stream that never becomes healthy; Reset disarms it. Raises the
+    // Arms on the first failed attempt, including one that went silent; Reset disarms it. Raises the
     // critical error at most once per outage, once armed for Threshold without a healthy stream.
     sealed class ConnectionCircuitBreaker(string subscriptionId, Action<string, Exception, CancellationToken> criticalErrorAction, TimeProvider timeProvider, TimeSpan? threshold = null)
     {
@@ -481,6 +521,9 @@ sealed partial class SubscriptionPump
 
     [LoggerMessage(LogLevel.Error, "The StreamingPull connection to subscription '{SubscriptionId}' failed with a status that will not recover on its own. Reconnecting in {Backoff}.")]
     static partial void LogStreamFailedUnrecoverably(ILogger logger, Exception exception, string subscriptionId, TimeSpan backoff);
+
+    [LoggerMessage(LogLevel.Warning, "The StreamingPull connection to subscription '{SubscriptionId}' received no response for {SilenceTimeout} and was closed. Reconnecting in {Backoff}.")]
+    static partial void LogStreamWentSilent(ILogger logger, Exception exception, string subscriptionId, TimeSpan silenceTimeout, TimeSpan backoff);
 
     [LoggerMessage(LogLevel.Debug, "Sending a keepalive on the StreamingPull connection to subscription '{SubscriptionId}' failed.")]
     static partial void LogKeepAliveFailed(ILogger logger, Exception exception, string subscriptionId);
