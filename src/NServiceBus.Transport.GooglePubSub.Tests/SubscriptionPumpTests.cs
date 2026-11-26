@@ -17,6 +17,7 @@ using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 [TestFixture]
@@ -129,7 +130,7 @@ public class SubscriptionPumpTests
     }
 
     [Test]
-    public async Task StreamEnding_ReconnectsImmediately()
+    public async Task StreamEndingAfterResponse_ReconnectsImmediately()
     {
         var client = new FakeSubscriberServiceApiClient();
         var firstStream = client.EnqueueStream();
@@ -139,12 +140,137 @@ public class SubscriptionPumpTests
         pump.Start();
         await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
+        await firstStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
         firstStream.Responses.Writer.TryComplete();
 
-        var secondRequest = await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        // Tighter than the 1-second backoff a stream without a response would wait.
+        var secondRequest = await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
         Assert.That(secondRequest.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
 
         await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task StreamEndingWithoutResponse_BacksOffAndLogsWarning()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var logger = new CapturingLogger();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger, timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        firstStream.Responses.Writer.TryComplete();
+
+        await WaitUntil(() => logger.Warnings.Any(), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(secondStream.Requests.Reader.Count, Is.Zero, "The pump should wait for the backoff before reconnecting.");
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(logger.Warnings, Has.Some.Contains("failed"));
+    }
+
+    [Test]
+    public async Task ConnectionFailingAfterMoreThanAMinute_CountsAsFailure()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        _ = client.EnqueueStream();
+        firstStream.HoldInitialWrite();
+        secondStream.HoldInitialWrite();
+        var logger = new CapturingLogger();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            timeProvider: time);
+
+        pump.Start();
+
+        // A connection attempt into an unreachable network fails after about 127 seconds on Linux.
+        await firstStream.InitialWriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        time.Advance(TimeSpan.FromSeconds(127));
+        firstStream.FailInitialWrite(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.InitialWriteStarted.Task.IsCompleted, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(criticalErrors, Is.Empty, "The first failure only arms the circuit breaker.");
+
+        time.Advance(TimeSpan.FromSeconds(127));
+        secondStream.FailInitialWrite(new RpcException(new Status(StatusCode.Unavailable, "simulated")));
+
+        // The breaker has been armed for more than its 2-minute default threshold.
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(logger.Warnings.Count(warning => warning.Contains("failed")), Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task SilentStream_IsClosedAfterSilenceTimeout_BacksOffAndLogsWarning()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var logger = new CapturingLogger();
+        var pump = CreatePump(client, maxConcurrency: 1, logger: logger, timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Pub/Sub answers a keepalive, then the connection goes silent.
+        await firstStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
+        await firstStream.ResponseRead(2).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        time.Advance(TimeSpan.FromSeconds(44));
+        await Task.Delay(TimeSpan.FromMilliseconds(100)).ConfigureAwait(false);
+        Assert.That(logger.Warnings, Is.Empty, "The stream should stay open until the silence timeout passes.");
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        await WaitUntil(() => logger.Warnings.Any(), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(secondStream.Requests.Reader.Count, Is.Zero, "The pump should wait for the backoff before reconnecting.");
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(logger.Warnings, Has.Some.Contains("received no response for 00:00:45"));
+    }
+
+    [Test]
+    public async Task SilentStreams_PersistPastThreshold_RaiseCriticalError()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        for (var i = 0; i < 6; i++)
+        {
+            _ = client.EnqueueStream();
+        }
+
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            timeProvider: time);
+
+        pump.Start();
+
+        // Each stream goes silent after 45 seconds; the fourth failure is more than 2 minutes after the first.
+        await AdvanceUntil(time, TimeSpan.FromSeconds(1), () => !criticalErrors.IsEmpty, TimeSpan.FromMinutes(10), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(criticalErrors, Has.Count.EqualTo(1));
+            Assert.That(criticalErrors.Single().Exception, Is.InstanceOf<TimeoutException>());
+        });
     }
 
     [Test]
@@ -535,18 +661,48 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null) =>
+    // Pauses between steps so the pump's continuations run before fake time moves on.
+    static async Task AdvanceUntil(FakeTimeProvider time, TimeSpan step, Func<bool> condition, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        var advanced = TimeSpan.Zero;
+
+        while (!condition())
+        {
+            if (advanced >= limit)
+            {
+                Assert.Fail($"Condition was not met within {limit} of fake time.");
+            }
+
+            time.Advance(step);
+            advanced += step;
+            await Task.Delay(TimeSpan.FromMilliseconds(10), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, TimeProvider? timeProvider = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
             criticalErrorThreshold: criticalErrorThreshold,
-            keepAliveInterval: keepAliveInterval);
+            keepAliveInterval: keepAliveInterval,
+            timeProvider: timeProvider);
 
     sealed class FakeStream
     {
         readonly ConcurrentDictionary<int, TaskCompletionSource> responseReads = new();
+        TaskCompletionSource? initialWriteRelease;
         int responseReadCount;
+
+        // Completes when the pump starts writing the initial request.
+        public TaskCompletionSource InitialWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Makes the initial write wait for FailInitialWrite, like a connection attempt that hangs.
+        public void HoldInitialWrite() => initialWriteRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void FailInitialWrite(Exception exception) => initialWriteRelease!.SetException(exception);
+
+        public Task InitialWriteReleased => initialWriteRelease?.Task ?? Task.CompletedTask;
 
         public Channel<StreamingPullRequest> Requests { get; } = Channel.CreateUnbounded<StreamingPullRequest>();
         public Channel<StreamingPullResponse> Responses { get; } = Channel.CreateUnbounded<StreamingPullResponse>();
@@ -572,19 +728,27 @@ public class SubscriptionPumpTests
 
     // WriteAsync, CompleteAsync, and MoveNext implement fixed Grpc.Core signatures without a CancellationToken.
 #pragma warning disable PS0018, PS0003
-    sealed class FakeRequestWriter(Channel<StreamingPullRequest> requests) : IClientStreamWriter<StreamingPullRequest>
+    sealed class FakeRequestWriter(FakeStream stream) : IClientStreamWriter<StreamingPullRequest>
     {
+        bool initialRequestWritten;
+
         public WriteOptions? WriteOptions { get; set; }
 
-        public Task WriteAsync(StreamingPullRequest message)
+        public async Task WriteAsync(StreamingPullRequest message)
         {
-            requests.Writer.TryWrite(message);
-            return Task.CompletedTask;
+            if (!initialRequestWritten)
+            {
+                initialRequestWritten = true;
+                stream.InitialWriteStarted.TrySetResult();
+                await stream.InitialWriteReleased.ConfigureAwait(false);
+            }
+
+            stream.Requests.Writer.TryWrite(message);
         }
 
         public Task CompleteAsync()
         {
-            requests.Writer.TryComplete();
+            stream.Requests.Writer.TryComplete();
             return Task.CompletedTask;
         }
     }
@@ -619,7 +783,7 @@ public class SubscriptionPumpTests
     {
         public FakeStreamingPullStream(FakeStream fakeStream) =>
             GrpcCall = new AsyncDuplexStreamingCall<StreamingPullRequest, StreamingPullResponse>(
-                new FakeRequestWriter(fakeStream.Requests),
+                new FakeRequestWriter(fakeStream),
                 new FakeResponseReader(fakeStream),
                 Task.FromResult(new Metadata()),
                 () => new Status(StatusCode.OK, string.Empty),
