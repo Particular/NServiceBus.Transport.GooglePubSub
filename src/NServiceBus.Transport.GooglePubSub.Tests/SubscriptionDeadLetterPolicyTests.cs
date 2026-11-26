@@ -268,7 +268,7 @@ public class SubscriptionDeadLetterPolicyTests
         CreatePolicy(logger, DefaultRetries, dispatcher);
 
     static SubscriptionDeadLetterPolicy CreatePolicy(CapturingLogger logger, DefaultPolicyRetries? defaultPolicyRetries, RecordingDispatcher? dispatcher = null) =>
-        new(new SatelliteErrorQueue("error", dispatcher ?? new RecordingDispatcher(), TimeProvider.System), logger, defaultPolicyRetries);
+        new(new ManualErrorQueueMove("error", dispatcher ?? new RecordingDispatcher(), TimeProvider.System), logger, defaultPolicyRetries);
 
     static Subscription WithDeadLetterPolicy(int maxDeliveryAttempts) => new()
     {

@@ -40,6 +40,10 @@ Code that checks for a header with `ContainsKey` and sets it to an empty string 
 
 The dispatcher skips a header whose value is null, because a Pub/Sub attribute cannot hold null. The header is missing on the receiving side, as it is for an empty value. Core's header dictionary is typed as non-nullable, but a pipeline behavior can still set a value to null.
 
+## Unreadable overflow headers
+
+When `NServiceBus.Transport.GooglePubSub.OverflowHeadersLength` is not a decimal number, the length exceeds the size of `Data`, or the JSON at the start of `Data` is not a JSON object, the receiver cannot read the message's headers. It moves the message to the error queue instead of delivering it, renaming the attribute to `NServiceBus.Transport.GooglePubSub.UnreadableOverflowHeadersLength` so that a retry of the copy does not try to read it again the same way. See [Move messages the receiver cannot read to the error queue](decisions/2026-11-18-unreadable-messages.md).
+
 ## TimeToBeReceived
 
 The dispatcher writes `NServiceBus.Transport.GooglePubSub.TimeToBeReceived`, an attribute reserved for enforcing `TimeToBeReceived`, which Pub/Sub has no native equivalent for. It takes one of the 100 attributes, so headers on such a message can use only 99. The dispatcher throws for a message with a header of that name, the same as for the overflow-length attribute. The receiver removes it before any header reaches the pipeline. A consumer that reads the subscription without NServiceBus sees this attribute on a message that was sent with `TimeToBeReceived` and should ignore it. See [Enforce TimeToBeReceived against each message's own publish time](decisions/2026-10-30-time-to-be-received.md).

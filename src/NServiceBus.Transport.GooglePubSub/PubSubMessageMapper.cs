@@ -15,6 +15,9 @@ static class PubSubMessageMapper
 {
     public const string OverflowHeadersLengthAttribute = "NServiceBus.Transport.GooglePubSub.OverflowHeadersLength";
 
+    // See docs/decisions/2026-11-18-unreadable-messages.md.
+    public const string UnreadableOverflowHeadersLengthAttribute = "NServiceBus.Transport.GooglePubSub.UnreadableOverflowHeadersLength";
+
     // Pub/Sub has no native per-message expiry. See docs/decisions/2026-10-30-time-to-be-received.md.
     public const string TimeToBeReceivedAttribute = "NServiceBus.Transport.GooglePubSub.TimeToBeReceived";
 

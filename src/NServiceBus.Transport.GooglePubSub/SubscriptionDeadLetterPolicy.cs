@@ -13,7 +13,7 @@ using NServiceBus.Transport;
 /// which Pub/Sub forwards it to the dead-letter topic. For satellites, also moves a retry on the last
 /// delivery to the error queue. See docs/decisions/2026-11-18-dead-letter-topic.md.
 /// </summary>
-sealed class SubscriptionDeadLetterPolicy(SatelliteErrorQueue errorQueue, ILogger logger, DefaultPolicyRetries? defaultPolicyRetries)
+sealed class SubscriptionDeadLetterPolicy(ManualErrorQueueMove errorQueue, ILogger logger, DefaultPolicyRetries? defaultPolicyRetries)
 {
     // Pub/Sub's value for a MaxDeliveryAttempts of 0.
     internal const int DefaultMaxDeliveryAttempts = 5;

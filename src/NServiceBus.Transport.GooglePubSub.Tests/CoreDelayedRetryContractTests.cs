@@ -473,7 +473,7 @@ public class CoreDelayedRetryContractTests
             Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
             foreach (var receiver in receivers)
             {
-                var errorQueue = new SatelliteErrorQueue("error", Dispatcher, TimeProvider.System);
+                var errorQueue = new ManualErrorQueueMove("error", Dispatcher, TimeProvider.System);
                 var subscription = new Subscription
                 {
                     MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)),

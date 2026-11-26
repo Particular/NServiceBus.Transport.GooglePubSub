@@ -163,7 +163,7 @@ public class SubscriptionRetentionPolicyTests
     }
 
     static SubscriptionRetentionPolicy CreatePolicy(IMessageDispatcher dispatcher, ILogger? logger = null) =>
-        new(new SatelliteErrorQueue("error", dispatcher, new FixedTimeProvider(Now)), logger ?? NullLogger.Instance, new FixedTimeProvider(Now));
+        new(new ManualErrorQueueMove("error", dispatcher, new FixedTimeProvider(Now)), logger ?? NullLogger.Instance, new FixedTimeProvider(Now));
 
     static Subscription Subscription(TimeSpan retention) => new() { MessageRetentionDuration = Duration.FromTimeSpan(retention) };
 
