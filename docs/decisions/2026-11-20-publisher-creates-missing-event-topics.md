@@ -6,7 +6,7 @@ Implemented in [#58](https://github.com/Particular/NServiceBus.Transport.GoogleP
 
 Core's [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#event-topics) gives a transport no list of the event types an endpoint publishes. The publisher owns an event topic, but a subscriber usually creates it, because core passes event types to `SubscribeAll` and not to `Initialize`. Without a `PublishTo` mapping, a publisher learns an event type only when its dispatcher receives a `MulticastTransportOperation`, so it can publish before any subscriber has created the topic.
 
-Installers do not create event topics; see [What the installer creates](../topology.md#what-the-installer-creates). A subscriber with installers enabled creates the topic when it subscribes. Until then, every publish fails with `NotFound`. A subscriber with installers disabled cannot create the topic, so its `SubscribeAll` throws until something else does; see [Events](../topology.md#events).
+Installers create only the topics of event types that the endpoint declares with `Publishes` or maps with `PublishTo`; see [Create the topics of declared published event types during installation](2026-11-26-declare-published-event-types.md). A subscriber with installers enabled creates the topic when it subscribes. Until then, every publish fails with `NotFound`. A subscriber with installers disabled cannot create the topic, so its `SubscribeAll` throws until something else does; see [Events](../topology.md#events).
 
 Creating the topic does not deliver events published before a subscription exists. Pub/Sub discards a message published to a topic without subscriptions.
 
