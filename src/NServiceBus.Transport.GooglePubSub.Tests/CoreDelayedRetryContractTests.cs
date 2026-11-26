@@ -43,6 +43,7 @@ public class CoreDelayedRetryContractTests
         delayedRetryMeasurements = 0;
         DelayedSendHandler.Exceptions.Clear();
         RequestedDelay = null;
+        RequestImmediateRetry = false;
 
         meterListener = new MeterListener
         {
@@ -79,7 +80,7 @@ public class CoreDelayedRetryContractTests
         }
     }
 
-    EndpointConfiguration CreateConfiguration(FakeTransport fakeTransport, int numberOfDelayedRetries, TimeSpan timeIncrease)
+    EndpointConfiguration CreateConfiguration(FakeTransport fakeTransport, int numberOfDelayedRetries, TimeSpan timeIncrease, int numberOfImmediateRetries = 0)
     {
         var configuration = new EndpointConfiguration("DelayedRetryContract");
         configuration.UseTransport(fakeTransport);
@@ -91,7 +92,7 @@ public class CoreDelayedRetryContractTests
         configuration.SendFailedMessagesTo("error");
 
         var recoverability = configuration.Recoverability();
-        recoverability.Immediate(settings => settings.NumberOfRetries(0));
+        recoverability.Immediate(settings => settings.NumberOfRetries(numberOfImmediateRetries));
         recoverability.Delayed(settings =>
         {
             settings.NumberOfRetries(numberOfDelayedRetries);
@@ -115,11 +116,14 @@ public class CoreDelayedRetryContractTests
         return services.BuildServiceProvider();
     }
 
-    // Lets a test request a delay that the configured default policy cannot produce.
+    // Lets a test request a retry that the configured default policy cannot produce.
     static TimeSpan? RequestedDelay;
+    static bool RequestImmediateRetry;
 
     static RecoverabilityAction Policy(RecoverabilityConfig config, ErrorContext errorContext) =>
-        RequestedDelay is { } delay ? RecoverabilityAction.DelayedRetry(delay) : DefaultRecoverabilityPolicy.Invoke(config, errorContext);
+        RequestImmediateRetry ? RecoverabilityAction.ImmediateRetry()
+        : RequestedDelay is { } delay ? RecoverabilityAction.DelayedRetry(delay)
+        : DefaultRecoverabilityPolicy.Invoke(config, errorContext);
 
     [TearDown]
     public async Task StopEndpoint()
@@ -252,6 +256,68 @@ public class CoreDelayedRetryContractTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task LastDelivery_MovesImmediateRetryToErrorWithFaultHeaders(bool satellite)
+    {
+        RequestImmediateRetry = true;
+        var receiver = satellite ? transport.SatelliteReceiver : transport.Receiver;
+
+        var beforeLast = await receiver.Deliver(Message<FailingMessage>(), deliveryAttempt: DeadLetterMaxDeliveryAttempts - 1).ConfigureAwait(false);
+        var last = await receiver.Deliver(Message<FailingMessage>(), deliveryAttempt: DeadLetterMaxDeliveryAttempts).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(beforeLast, Is.EqualTo(ProcessingOutcome.Nack));
+            Assert.That(last, Is.EqualTo(ProcessingOutcome.Ack));
+            var sent = transport.DispatchedOperations.Single();
+            Assert.That(sent.Destination, Is.EqualTo("error"));
+            Assert.That(sent.Message.Headers[Faults.FaultsHeaderKeys.ExceptionType], Is.EqualTo(typeof(InvalidOperationException).FullName));
+            Assert.That(sent.Message.Headers[Faults.FaultsHeaderKeys.Message], Is.EqualTo(HandlerExceptionMessage(satellite)));
+            Assert.That(sent.Message.Headers[Faults.FaultsHeaderKeys.FailedQ], Is.EqualTo(receiver.ReceiveAddress));
+            if (!satellite)
+            {
+                // Core's move to the error queue adds these, so they show the pipeline path used it.
+                Assert.That(sent.Message.Headers[Headers.ProcessingEndpoint], Is.EqualTo("DelayedRetryContract"));
+            }
+
+            Assert.That(logger.Warnings, Has.Exactly(1).Contains("immediate retry").And.Contains("MaxDeliveryAttempts of 5,"));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task LastDelivery_MovesDelayedRetryToErrorWithoutRetrying(bool satellite)
+    {
+        var receiver = satellite ? transport.SatelliteReceiver : transport.Receiver;
+
+        var outcome = await receiver.Deliver(Message<FailingMessage>(), deliveryAttempt: DeadLetterMaxDeliveryAttempts + 1).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            var sent = transport.DispatchedOperations.Single();
+            Assert.That(sent.Destination, Is.EqualTo("error"));
+            Assert.That(sent.Message.Headers[Faults.FaultsHeaderKeys.Message], Is.EqualTo(HandlerExceptionMessage(satellite)));
+            Assert.That(sent.Properties.DelayDeliveryWith, Is.Null);
+            Assert.That(retryAttempts, Is.Empty);
+            Assert.That(logger.Warnings, Has.Exactly(1).Contains("delayed retry of 00:00:05"));
+            Assert.That(logger.Warnings, Has.Exactly(1).Contains("did not forward the message to the dead-letter topic"));
+        });
+    }
+
+    [Test]
+    public async Task DefaultPolicyBelowMaxDeliveryAttempts_WarnsAtStartup()
+    {
+        using var startupLogger = new CapturingLogger();
+        var configuration = CreateConfiguration(new FakeTransport(startupLogger), numberOfDelayedRetries: 1, TimeSpan.FromSeconds(5), numberOfImmediateRetries: 2);
+
+        await StartAndStop(configuration, startupLogger, CancellationToken.None).ConfigureAwait(false);
+
+        // Also fails if core renames the immediate retries setting key the transport reads.
+        Assert.That(startupLogger.Warnings, Has.Exactly(2).Contains("2 immediate retries and 1 delayed retries needs 6 delivery attempts"), "One warning for each receiver");
+    }
+
     [Test]
     public async Task DelayedRetriesConfigurationOverMax_FailsAtStartup()
     {
@@ -367,6 +433,9 @@ public class CoreDelayedRetryContractTests
         }
     }
 
+    // The dead-letter policy FakeInfrastructure configures on each receiver's subscription.
+    const int DeadLetterMaxDeliveryAttempts = 5;
+
     sealed class FakeTransport : TransportDefinition
     {
         readonly CapturingLogger logger;
@@ -389,7 +458,8 @@ public class CoreDelayedRetryContractTests
             // A send-only endpoint has no receivers.
             Receiver = fakeReceivers.SingleOrDefault(r => r.ReceiveAddress == "DelayedRetryContract")!;
             SatelliteReceiver = fakeReceivers.SingleOrDefault(r => r.ReceiveAddress == "satellite-input")!;
-            return Task.FromResult<TransportInfrastructure>(new FakeInfrastructure(fakeReceivers, DispatchedOperations, logger));
+            var defaultPolicyRetries = DefaultPolicyRetries.FromSettings(hostSettings.CoreSettings!);
+            return Task.FromResult<TransportInfrastructure>(new FakeInfrastructure(fakeReceivers, DispatchedOperations, logger, defaultPolicyRetries));
         }
 
         public override IReadOnlyCollection<TransportTransactionMode> GetSupportedTransactionModes() => [TransportTransactionMode.ReceiveOnly];
@@ -397,15 +467,24 @@ public class CoreDelayedRetryContractTests
 
     sealed class FakeInfrastructure : TransportInfrastructure
     {
-        public FakeInfrastructure(FakeReceiver[] receivers, ConcurrentQueue<UnicastTransportOperation> dispatchedOperations, CapturingLogger logger)
+        public FakeInfrastructure(FakeReceiver[] receivers, ConcurrentQueue<UnicastTransportOperation> dispatchedOperations, CapturingLogger logger, DefaultPolicyRetries defaultPolicyRetries)
         {
             Dispatcher = new FakeDispatcher(dispatchedOperations);
             Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
             foreach (var receiver in receivers)
             {
-                var policy = new SubscriptionRetentionPolicy("error", Dispatcher, logger, TimeProvider.System);
-                policy.Configure("subscription", new Subscription { MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
-                receiver.RetentionPolicy = policy;
+                var errorQueue = new SatelliteErrorQueue("error", Dispatcher, TimeProvider.System);
+                var subscription = new Subscription
+                {
+                    MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)),
+                    DeadLetterPolicy = new DeadLetterPolicy { DeadLetterTopic = "projects/project/topics/dead-letter", MaxDeliveryAttempts = DeadLetterMaxDeliveryAttempts }
+                };
+                var retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, logger, TimeProvider.System);
+                retentionPolicy.Configure("subscription", subscription);
+                receiver.RetentionPolicy = retentionPolicy;
+                var deadLetterPolicy = new SubscriptionDeadLetterPolicy(errorQueue, logger, defaultPolicyRetries);
+                deadLetterPolicy.Configure("subscription", subscription);
+                receiver.DeadLetterPolicy = deadLetterPolicy;
             }
         }
 
@@ -449,17 +528,19 @@ public class CoreDelayedRetryContractTests
 
         public SubscriptionRetentionPolicy? RetentionPolicy { get; set; }
 
+        public SubscriptionDeadLetterPolicy? DeadLetterPolicy { get; set; }
+
         public string Id { get; } = id;
 
         public string ReceiveAddress { get; } = receiveAddress;
 
         public ISubscriptionManager? Subscriptions { get; } = new NoSubscriptions();
 
-        public Task<ProcessingOutcome> Deliver(PubsubMessage message, CancellationToken cancellationToken = default) => processor!.Process("subscription", message, cancellationToken);
+        public Task<ProcessingOutcome> Deliver(PubsubMessage message, int deliveryAttempt = 0, CancellationToken cancellationToken = default) => processor!.Process("subscription", message, deliveryAttempt, cancellationToken);
 
         public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
         {
-            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, NullLogger.Instance, RetentionPolicy);
+            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, NullLogger.Instance, RetentionPolicy, deadLetterPolicy: DeadLetterPolicy);
             return Task.CompletedTask;
         }
 

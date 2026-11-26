@@ -29,6 +29,7 @@ public class GooglePubSubMessageReceiverTests
     const string Input = "input";
     const string EventSubscription = "input-topic-a";
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    static readonly DefaultPolicyRetries DefaultRetries = new(5, 3);
 
     [Test]
     public async Task Unsubscribe_during_ChangeConcurrency_is_not_restarted()
@@ -349,6 +350,70 @@ public class GooglePubSubMessageReceiverTests
         await receiver.Instance.StopReceive().ConfigureAwait(false);
     }
 
+    [TestCase(0, true)]
+    [TestCase(23, true)]
+    [TestCase(24, false)]
+    public async Task Starting_pump_reads_dead_letter_policy_and_warns_below_default_policy_attempts(int maxDeliveryAttempts, bool warns)
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+        receiver.Client.DeadLetterPolicies[Input] = DeadLetter(maxDeliveryAttempts);
+
+        await receiver.Instance.StartReceive().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(Input, 1).ConfigureAwait(false);
+        await receiver.Instance.ChangeConcurrency(new PushRuntimeSettings(1)).ConfigureAwait(false);
+
+        var expected = maxDeliveryAttempts == 0 ? 5 : maxDeliveryAttempts;
+        Assert.That(receiver.Logger.Warnings, warns
+            ? Has.Exactly(1).Contains($"'{Input}'").And.Contains($"MaxDeliveryAttempts of {expected},").And.Contains("needs 24 delivery attempts")
+            : Is.Empty);
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Subscribing_while_running_reads_dead_letter_policy_and_warns_below_default_policy_attempts()
+    {
+        var receiver = await Receiver.Start().ConfigureAwait(false);
+        receiver.Client.DeadLetterPolicies[EventSubscription] = DeadLetter(10);
+
+        await receiver.Subscribe().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(EventSubscription, 1).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(receiver.Logger.Warnings, Has.Exactly(1).Contains($"'{EventSubscription}'").And.Contains("MaxDeliveryAttempts of 10,"));
+            Assert.That(receiver.Client.ReadSubscriptionIds.Where(id => id == EventSubscription), Has.Exactly(1).Items);
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Pump_passes_delivery_attempt_to_mark_last_delivery()
+    {
+        var receiver = await Receiver.Initialize().ConfigureAwait(false);
+        receiver.Client.DeadLetterPolicies[Input] = DeadLetter(5);
+        await receiver.Instance.StartReceive().ConfigureAwait(false);
+
+        foreach (var (messageId, deliveryAttempt) in new[] { ("m4", 4), ("m5", 5), ("m0", 0) })
+        {
+            var handler = await receiver.HoldHandler(Input, messageId, deliveryAttempt).ConfigureAwait(false);
+            handler.Release();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(receiver.LastDeliveries["m4"], Is.Null);
+            Assert.That(receiver.LastDeliveries["m5"], Is.EqualTo(new LastDelivery(Input, 5, 24)));
+            Assert.That(receiver.LastDeliveries["m0"], Is.Null);
+        });
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    static DeadLetterPolicy DeadLetter(int maxDeliveryAttempts) => new()
+    {
+        DeadLetterTopic = "projects/project/topics/dead-letter",
+        MaxDeliveryAttempts = maxDeliveryAttempts
+    };
+
     [Test]
     public async Task ChangeConcurrency_with_canceled_token_does_not_restart()
     {
@@ -383,6 +448,8 @@ public class GooglePubSubMessageReceiverTests
     sealed class Receiver
     {
         readonly ConcurrentDictionary<string, HeldHandler> heldHandlers = new();
+
+        public ConcurrentDictionary<string, LastDelivery?> LastDeliveries { get; } = new();
 
         public FakeSubscriberServiceApiClient Client { get; } = new();
 
@@ -438,7 +505,7 @@ public class GooglePubSubMessageReceiverTests
             }
 
             var dispatcher = new GooglePubSubMessageDispatcher(settings, topology, factory, setupInfrastructure, NullLogger<GooglePubSubMessageDispatcher>.Instance);
-            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, setupInfrastructure, factory, receiver.Logger, "error", dispatcher);
+            receiver.Instance = new GooglePubSubMessageReceiver("main", Input, settings, (_, _, _) => { }, true, topology, setupInfrastructure, factory, receiver.Logger, "error", dispatcher, DefaultRetries);
             await receiver.Instance.Initialize(new PushRuntimeSettings(4), receiver.OnMessage, (_, _) => Task.FromResult(ErrorHandleResult.Handled), cancellationToken).ConfigureAwait(false);
 
             return receiver;
@@ -485,10 +552,10 @@ public class GooglePubSubMessageReceiverTests
         public Task Unsubscribe(CancellationToken cancellationToken = default) =>
             Instance.Subscriptions!.Unsubscribe(new MessageMetadata(typeof(SomeEvent)), new ContextBag(), cancellationToken);
 
-        public async Task<HeldHandler> HoldHandler(string subscriptionId, string messageId, CancellationToken cancellationToken = default)
+        public async Task<HeldHandler> HoldHandler(string subscriptionId, string messageId, int deliveryAttempt = 0, CancellationToken cancellationToken = default)
         {
             var handler = heldHandlers.GetOrAdd(messageId, _ => new HeldHandler());
-            await Deliver(subscriptionId, messageId, cancellationToken).ConfigureAwait(false);
+            await Deliver(subscriptionId, messageId, deliveryAttempt, cancellationToken).ConfigureAwait(false);
             await handler.Entered.Task.WaitAsync(Timeout, cancellationToken).ConfigureAwait(false);
             return handler;
         }
@@ -499,17 +566,19 @@ public class GooglePubSubMessageReceiverTests
             return [.. pumps.Keys.Cast<string>().Order(StringComparer.Ordinal)];
         }
 
-        public async Task Deliver(string subscriptionId, string messageId, CancellationToken cancellationToken = default)
+        public async Task Deliver(string subscriptionId, string messageId, int deliveryAttempt = 0, CancellationToken cancellationToken = default)
         {
             var stream = await Client.LatestStream(subscriptionId, cancellationToken).ConfigureAwait(false);
             await stream.Responses.Writer.WriteAsync(new StreamingPullResponse
             {
-                ReceivedMessages = { new ReceivedMessage { AckId = messageId + "-ack", Message = new PubsubMessage { MessageId = messageId } } }
+                ReceivedMessages = { new ReceivedMessage { AckId = messageId + "-ack", Message = new PubsubMessage { MessageId = messageId }, DeliveryAttempt = deliveryAttempt } }
             }, cancellationToken).ConfigureAwait(false);
         }
 
         async Task OnMessage(MessageContext context, CancellationToken cancellationToken)
         {
+            LastDeliveries[context.NativeMessageId] = context.TransportTransaction.TryGet(out LastDelivery? lastDelivery) ? lastDelivery : null;
+
             if (heldHandlers.TryGetValue(context.NativeMessageId, out var handler))
             {
                 handler.Entered.TrySetResult();
@@ -640,6 +709,8 @@ public class GooglePubSubMessageReceiverTests
 
         public ConcurrentDictionary<string, bool> MissingTopicIds { get; } = new(StringComparer.Ordinal);
 
+        public ConcurrentDictionary<string, DeadLetterPolicy> DeadLetterPolicies { get; } = new(StringComparer.Ordinal);
+
         // Pub/Sub checks permissions before existence, so a denied create fails even for an existing subscription.
         public bool DenyCreate { get; set; }
 
@@ -723,7 +794,12 @@ public class GooglePubSubMessageReceiverTests
                 throw new RpcException(new Status(StatusCode.NotFound, "Resource not found"));
             }
 
-            return Task.FromResult(new Subscription { SubscriptionName = subscription, MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)) });
+            return Task.FromResult(new Subscription
+            {
+                SubscriptionName = subscription,
+                MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)),
+                DeadLetterPolicy = DeadLetterPolicies.GetValueOrDefault(subscription.SubscriptionId)
+            });
         }
 
         public override Task<Subscription> CreateSubscriptionAsync(Subscription request, CancellationToken cancellationToken)

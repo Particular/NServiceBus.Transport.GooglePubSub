@@ -17,6 +17,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly PubSubClientFactory factory;
     readonly ILogger logger;
     readonly SubscriptionRetentionPolicy retentionPolicy;
+    readonly SubscriptionDeadLetterPolicy deadLetterPolicy;
     readonly GooglePubSubSubscriptionManager? subscriptionManager;
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
@@ -43,7 +44,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     // draining can still release the old one, and no wait handle is allocated.
     SemaphoreSlim? concurrencyLimiter;
 
-    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger, string errorQueue, IMessageDispatcher dispatcher)
+    public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger, string errorQueue, IMessageDispatcher dispatcher, DefaultPolicyRetries? defaultPolicyRetries)
     {
         Id = id;
         ReceiveAddress = receiveAddress;
@@ -51,7 +52,9 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.criticalErrorAction = criticalErrorAction;
         this.factory = factory;
         this.logger = logger;
-        retentionPolicy = new SubscriptionRetentionPolicy(errorQueue, dispatcher, logger, TimeProvider.System);
+        var satelliteErrorQueue = new SatelliteErrorQueue(errorQueue, dispatcher, TimeProvider.System);
+        retentionPolicy = new SubscriptionRetentionPolicy(satelliteErrorQueue, logger, TimeProvider.System);
+        deadLetterPolicy = new SubscriptionDeadLetterPolicy(satelliteErrorQueue, logger, defaultPolicyRetries);
         subscriptionManager = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
@@ -65,7 +68,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         this.limitations = limitations;
         concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, retentionPolicy, TimeProvider.System);
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, retentionPolicy, TimeProvider.System, deadLetterPolicy);
 
         if (subscriptionManager is null)
         {
@@ -104,7 +107,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         if (!retentionPolicy.IsConfigured(subscriptionId))
         {
-            retentionPolicy.Configure(subscriptionId, subscription);
+            Configure(subscriptionId, subscription);
         }
 
         lock (stateLock)
@@ -181,13 +184,19 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         {
             // Read once per subscription, because ChangeConcurrency restarts every pump.
             var subscription = await client.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
-            retentionPolicy.Configure(subscriptionId, subscription);
+            Configure(subscriptionId, subscription);
         }
 
         var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration);
         pump.Start();
 
         return pump;
+    }
+
+    void Configure(string subscriptionId, Subscription subscription)
+    {
+        retentionPolicy.Configure(subscriptionId, subscription);
+        deadLetterPolicy.Configure(subscriptionId, subscription);
     }
 
     public async Task StopReceive(CancellationToken cancellationToken = default)

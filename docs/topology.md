@@ -88,11 +88,58 @@ The transport sets these properties on every subscription it creates, including 
 - Message retention counts from the publish time. When it passes, Pub/Sub can discard a message whether or not it was acknowledged. The transport checks the remaining retention before each delayed retry; see [Subscription retention](configuration.md#subscription-retention). When subscription retention exceeds one day, Pub/Sub charges [storage fees](https://cloud.google.com/pubsub/pricing#storage-costs) for unacknowledged messages older than one day, unless the topic already retains them.
 - Pub/Sub deletes an expired subscription together with the messages it holds. Messages published between the deletion and the creation of a new subscription are also lost.
 - The receiver sets its own ack deadline on each StreamingPull stream and extends it while a handler runs, up to `MaxAutoLeaseRenewalDuration`. The subscription's ack deadline therefore does not limit handler time. NServiceBus core asks transports to expose this cap as a setting; see [long-running handlers](https://github.com/Particular/NServiceBus/blob/master/docs/message-receivers.md#long-running-handlers). See also [lease management](https://cloud.google.com/pubsub/docs/lease-management) and [Receive via StreamingPull](decisions/2026-10-20-streaming-pull.md).
-- A [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) forwards a message after a number of delivery attempts, 5 by default. Each immediate and delayed retry counts as a delivery attempt, so Pub/Sub can forward a message before recoverability moves it to the error queue.
+- A [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) needs settings on the subscription, IAM roles, and a subscription of its own; see [Dead-letter topic](#dead-letter-topic).
+
+## Dead-letter topic
+
+A subscription can have a [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures), set with its dead-letter policy. Pub/Sub forwards a message to that topic after `MaxDeliveryAttempts` delivery attempts and removes it from the subscription. The transport does not create or change dead-letter policies, the dead-letter topic, or its subscription. Deployment sets them up as described below. [Honor a dead-letter topic configured on a subscription](decisions/2026-11-18-dead-letter-topic.md) explains the design.
+
+### Delivery attempts
+
+Each delivery uses one attempt. Pub/Sub delivers a message again after each immediate retry and each delayed retry, so a message that keeps failing uses (1 + immediate retries) × (1 + delayed retries) attempts before recoverability moves it to the error queue. With core's default policy of 5 immediate and 3 delayed retries, that is 24. `MaxDeliveryAttempts` accepts 5 to 100, and 0 means 5.
+
+The receiver reads the dead-letter policy together with the subscription's retention, at the same times; see [Subscription retention](configuration.md#subscription-retention). It logs a warning when `MaxDeliveryAttempts` is below the attempts the default policy needs; see [Dead-letter policy check](configuration.md#dead-letter-policy-check).
+
+On the delivery whose attempt count reaches `MaxDeliveryAttempts`, the transport moves a failing message to the error queue with fault headers instead of retrying it, and logs a warning that names the retry it skipped. With the default policy and `MaxDeliveryAttempts` of 5, a failing message gets 4 immediate retries and no delayed retries. Set `MaxDeliveryAttempts` to at least the number of attempts the policy needs, so that failing messages get every configured retry.
+
+In raw mode, the host has no recoverability policy, and the transport does not act on the last delivery. Pub/Sub forwards a message to the dead-letter topic after `MaxDeliveryAttempts` attempts.
+
+Some releases use an attempt without a failure: a message waiting for a concurrency slot when the endpoint stops, a handler that runs past `MaxAutoLeaseRenewalDuration`, and an acknowledgment that fails. When one of them uses the last attempt, Pub/Sub forwards the message to the dead-letter topic. Set `MaxDeliveryAttempts` above the number the policy needs when endpoints stop often or handlers run close to the renewal cap.
+
+Google describes the attempt count as approximate and forwarding as best effort. Pub/Sub can forward a message after fewer attempts than `MaxDeliveryAttempts`, and the count can drop back, which delays the move to the error queue.
+
+### IAM roles
+
+Pub/Sub forwards a message only when its service account, `service-<project number>@gcp-sa-pubsub.iam.gserviceaccount.com`, has these roles:
+
+- Pub/Sub Publisher (`roles/pubsub.publisher`) on the dead-letter topic
+- Pub/Sub Subscriber (`roles/pubsub.subscriber`) on the subscription with the dead-letter policy
+
+Without them, Pub/Sub still counts attempts and keeps delivering the message after `MaxDeliveryAttempts`. The receiver then logs a warning once per subscription that names the roles, and moves each failing message to the error queue once it has used `MaxDeliveryAttempts` attempts.
+
+### Subscription on the dead-letter topic
+
+Attach a subscription to the dead-letter topic before Pub/Sub forwards to it, because Pub/Sub discards a message published to a topic without subscriptions. The transport does not receive from this subscription.
+
+- Set the subscription to never expire. By default a subscription expires after 31 days without subscriber activity, and Pub/Sub deletes its messages with it. Forwarded messages use the expiration policy of this subscription.
+- Set its [message retention](https://cloud.google.com/pubsub/docs/subscription-properties#message-retention-duration) to how long forwarded messages must be kept: 10 minutes to 31 days, 7 days by default. Pub/Sub charges [storage fees](https://cloud.google.com/pubsub/pricing#storage-costs) for unacknowledged messages older than one day.
+- Optionally, enable [topic message retention](https://cloud.google.com/pubsub/docs/create-topic#enable-topic-message-retention) on the dead-letter topic, up to 31 days. Google states that a subscription can then replay messages published before it was created, which covers messages forwarded while the subscription was missing. This has not been tested with the transport.
+
+Neither setting keeps a message longer than 31 days.
+
+### What reaches the dead-letter topic
+
+Failing messages reach the error queue before Pub/Sub forwards them. The dead-letter topic receives messages whose last attempt a release without a failure used, as listed under [Delivery attempts](#delivery-attempts), and messages the receiver cannot read, which it releases without running recoverability.
+
+Pub/Sub forwards a message with a new message ID and adds the `CloudPubSubDeadLetterSourceSubscription`, `CloudPubSubDeadLetterSourceSubscriptionProject`, `CloudPubSubDeadLetterSourceDeliveryCount`, and `CloudPubSubDeadLetterSourceTopicPublishTime` attributes. The message has no NServiceBus fault headers, does not reach the error queue, and does not appear in ServicePulse. Monitor the dead-letter topic's subscription separately.
+
+### Event subscriptions
+
+Unsubscribing from an event deletes the endpoint's event subscription, and a later `Subscribe` creates it without a dead-letter policy. To keep a dead-letter policy on an event subscription, create the subscription during deployment with the ID described in [Events](#events).
 
 ## Provisioning without installers
 
-When installers are disabled, deployment must create every topic listed above and the subscription for each queue, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue, and create the topic of each event the endpoint publishes or subscribes to, including events without subscribers. A publish or subscribe to a missing event topic throws; see [Events](#events). The endpoint creates its event subscriptions when it subscribes. To create an event subscription during deployment instead, for example when the endpoint lacks the permission to create subscriptions or does not subscribe at startup, give it the ID described in [Events](#events). The endpoint then pulls from it when it starts, without calling `Subscribe`. Set each subscription to never expire, and choose its message retention as described in [Subscription retention](configuration.md#subscription-retention). A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
+When installers are disabled, deployment must create every topic listed above and the subscription for each queue, using the same IDs. The IDs follow the [Pub/Sub resource name rules](https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). Create both resources for each queue, and create the topic of each event the endpoint publishes or subscribes to, including events without subscribers. A publish or subscribe to a missing event topic throws; see [Events](#events). The endpoint creates its event subscriptions when it subscribes. To create an event subscription during deployment instead, for example when the endpoint lacks the permission to create subscriptions or does not subscribe at startup, give it the ID described in [Events](#events). The endpoint then pulls from it when it starts, without calling `Subscribe`. Set each subscription to never expire, and choose its message retention as described in [Subscription retention](configuration.md#subscription-retention). To add a dead-letter topic, see [Dead-letter topic](#dead-letter-topic). A topic created without its subscription loses every message sent to it until the subscription exists, because a new subscription receives only messages published after its creation.
 
 Subscribing and receiving need these permissions, whether or not installers are enabled:
 

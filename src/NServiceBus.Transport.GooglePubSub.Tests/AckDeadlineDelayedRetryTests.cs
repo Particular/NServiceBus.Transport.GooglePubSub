@@ -94,6 +94,76 @@ public class AckDeadlineDelayedRetryTests
         Assert.That(context.RecoverabilityAction, Is.SameAs(action));
     }
 
+    [TestCaseSource(nameof(RetriesOnLastDelivery))]
+    public async Task Behavior_OnLastDelivery_MovesRetryToErrorAndWarns(RecoverabilityAction action, string expectedRetry)
+    {
+        var context = new FakeRecoverabilityContext(action);
+        context.TransportTransaction.Set(new LastDelivery("input-subscription", 5, 24));
+        var logger = new CapturingLogger();
+        var nextInvoked = false;
+
+        await new AckDeadlineDelayedRetryBehavior(logger).Invoke(context, () =>
+        {
+            nextInvoked = true;
+            return Task.CompletedTask;
+        }).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(context.RecoverabilityAction, Is.TypeOf<MoveToError>());
+            Assert.That(((MoveToError)context.RecoverabilityAction).ErrorQueue, Is.EqualTo("error"));
+            Assert.That(context.Metadata, Is.Empty, "Core adds the fault headers for the handler's exception");
+            Assert.That(logger.Warnings.Single(), Does.Contain("message-id")
+                .And.Contain("'error'")
+                .And.Contain(expectedRetry)
+                .And.Contain("'input-subscription'")
+                .And.Contain("MaxDeliveryAttempts of 5,")
+                .And.Contain("to 24"));
+            Assert.That(nextInvoked, Is.True);
+        });
+    }
+
+    static IEnumerable<TestCaseData> RetriesOnLastDelivery()
+    {
+        yield return new TestCaseData(RecoverabilityAction.ImmediateRetry(), "immediate retry");
+        yield return new TestCaseData(RecoverabilityAction.DelayedRetry(TimeSpan.FromSeconds(10)), "delayed retry of 00:00:10");
+        yield return new TestCaseData(RecoverabilityAction.DelayedRetry(TimeSpan.FromSeconds(601)), "delayed retry of 00:10:01");
+    }
+
+    [TestCaseSource(nameof(NonRetryActions))]
+    public async Task Behavior_OnLastDelivery_LeavesOtherActionsUnchanged(RecoverabilityAction action)
+    {
+        var context = new FakeRecoverabilityContext(action);
+        context.TransportTransaction.Set(new LastDelivery("input-subscription", 5, 24));
+        var logger = new CapturingLogger();
+
+        await new AckDeadlineDelayedRetryBehavior(logger).Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(context.RecoverabilityAction, Is.SameAs(action));
+            Assert.That(logger.Warnings, Is.Empty);
+        });
+    }
+
+    static IEnumerable<RecoverabilityAction> NonRetryActions()
+    {
+        yield return RecoverabilityAction.MoveToError("error");
+        yield return RecoverabilityAction.Discard("reason");
+        yield return new CustomAction();
+    }
+
+    [Test]
+    public async Task Behavior_BeforeLastDelivery_KeepsImmediateRetry()
+    {
+        var action = RecoverabilityAction.ImmediateRetry();
+        var context = new FakeRecoverabilityContext(action);
+
+        await CreateBehavior().Invoke(context, () => Task.CompletedTask).ConfigureAwait(false);
+
+        Assert.That(context.RecoverabilityAction, Is.SameAs(action));
+    }
+
     static AckDeadlineDelayedRetryBehavior CreateBehavior() => new(NullLogger.Instance);
 
     static IEnumerable<RecoverabilityAction> OtherActions()

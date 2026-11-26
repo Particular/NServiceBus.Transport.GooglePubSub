@@ -59,6 +59,12 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
         Dispatcher = dispatcher;
 
         var receiverLogger = loggerFactory.CreateLogger<GooglePubSubMessageReceiver>();
+
+        // Raw-mode hosts have no core settings and no default recoverability policy.
+        var defaultPolicyRetries = receiverSettings.Length > 0 && hostSettings.CoreSettings is { } coreSettings
+            ? DefaultPolicyRetries.FromSettings(coreSettings)
+            : null;
+
         var receiverMap = new Dictionary<string, IMessageReceiver>();
         foreach (var receiveSetting in receiverSettings)
         {
@@ -74,7 +80,8 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
                 factory,
                 receiverLogger,
                 receiveSetting.ErrorQueue,
-                dispatcher);
+                dispatcher,
+                defaultPolicyRetries);
         }
 
         Receivers = receiverMap;
