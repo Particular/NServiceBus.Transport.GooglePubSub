@@ -129,7 +129,7 @@ Neither setting keeps a message longer than 31 days.
 
 ### What reaches the dead-letter topic
 
-Failing messages reach the error queue before Pub/Sub forwards them. The dead-letter topic receives messages whose last attempt a release without a failure used, as listed under [Delivery attempts](#delivery-attempts), and messages the receiver cannot read, which it releases without running recoverability.
+Failing messages reach the error queue before Pub/Sub forwards them. The dead-letter topic receives messages whose last attempt a release without a failure used, as listed under [Delivery attempts](#delivery-attempts), and messages the receiver cannot read whose move to the error queue keeps failing; see [Move messages the receiver cannot read to the error queue](decisions/2026-11-18-unreadable-messages.md). A move that succeeds reaches the error queue directly and is never released to Pub/Sub.
 
 Pub/Sub forwards a message with a new message ID and adds the `CloudPubSubDeadLetterSourceSubscription`, `CloudPubSubDeadLetterSourceSubscriptionProject`, `CloudPubSubDeadLetterSourceDeliveryCount`, and `CloudPubSubDeadLetterSourceTopicPublishTime` attributes. The message has no NServiceBus fault headers, does not reach the error queue, and does not appear in ServicePulse. Monitor the dead-letter topic's subscription separately.
 

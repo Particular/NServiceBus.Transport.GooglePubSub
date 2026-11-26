@@ -473,7 +473,8 @@ public class CoreDelayedRetryContractTests
             Receivers = receivers.ToDictionary(r => r.Id, r => (IMessageReceiver)r);
             foreach (var receiver in receivers)
             {
-                var errorQueue = new SatelliteErrorQueue("error", Dispatcher, TimeProvider.System);
+                var errorQueue = new ManualErrorQueueMove("error", Dispatcher, TimeProvider.System);
+                receiver.ErrorQueue = errorQueue;
                 var subscription = new Subscription
                 {
                     MessageRetentionDuration = Duration.FromTimeSpan(TimeSpan.FromDays(7)),
@@ -526,6 +527,8 @@ public class CoreDelayedRetryContractTests
     {
         MessageProcessor? processor;
 
+        public ManualErrorQueueMove? ErrorQueue { get; set; }
+
         public SubscriptionRetentionPolicy? RetentionPolicy { get; set; }
 
         public SubscriptionDeadLetterPolicy? DeadLetterPolicy { get; set; }
@@ -540,7 +543,7 @@ public class CoreDelayedRetryContractTests
 
         public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
         {
-            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, NullLogger.Instance, RetentionPolicy, deadLetterPolicy: DeadLetterPolicy);
+            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, NullLogger.Instance, ErrorQueue!, RetentionPolicy, deadLetterPolicy: DeadLetterPolicy);
             return Task.CompletedTask;
         }
 

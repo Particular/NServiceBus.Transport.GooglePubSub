@@ -208,6 +208,7 @@ public class SubscriptionDeadLetterPolicyTests
             (_, _) => Task.FromResult(ErrorHandleResult.Handled),
             (_, _, _) => Assert.Fail("Critical error raised"),
             new CapturingLogger(),
+            UnexpectedErrorQueue.Instance,
             deadLetterPolicy: policy);
 
         var outcome = await processor.Process("input", Message(), deliveryAttempt: 5).ConfigureAwait(false);
@@ -231,6 +232,7 @@ public class SubscriptionDeadLetterPolicyTests
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => criticalErrors++,
             new CapturingLogger(),
+            UnexpectedErrorQueue.Instance,
             deadLetterPolicy: policy);
 
         var outcome = await processor.Process("input", Message(), deliveryAttempt: 5).ConfigureAwait(false);
@@ -262,13 +264,14 @@ public class SubscriptionDeadLetterPolicyTests
             },
             (_, _, _) => Assert.Fail("Critical error raised"),
             logger,
+            UnexpectedErrorQueue.Instance,
             deadLetterPolicy: policy);
 
     static SubscriptionDeadLetterPolicy CreatePolicy(CapturingLogger logger, RecordingDispatcher? dispatcher = null) =>
         CreatePolicy(logger, DefaultRetries, dispatcher);
 
     static SubscriptionDeadLetterPolicy CreatePolicy(CapturingLogger logger, DefaultPolicyRetries? defaultPolicyRetries, RecordingDispatcher? dispatcher = null) =>
-        new(new SatelliteErrorQueue("error", dispatcher ?? new RecordingDispatcher(), TimeProvider.System), logger, defaultPolicyRetries);
+        new(new ManualErrorQueueMove("error", dispatcher ?? new RecordingDispatcher(), TimeProvider.System), logger, defaultPolicyRetries);
 
     static Subscription WithDeadLetterPolicy(int maxDeliveryAttempts) => new()
     {

@@ -135,7 +135,7 @@ public class SubscriptionRetentionPolicyTests
                     [Headers.DelayedRetriesTimestamp] = DateTimeOffsetHelper.ToWireFormattedString(Now)
                 }));
                 return Task.FromResult(ErrorHandleResult.Handled);
-            }, (_, _, _) => criticalErrors++, logger, policy);
+            }, (_, _, _) => criticalErrors++, logger, UnexpectedErrorQueue.Instance, policy);
 
         var outcome = await processor.Process("input", message).ConfigureAwait(false);
 
@@ -163,7 +163,7 @@ public class SubscriptionRetentionPolicyTests
     }
 
     static SubscriptionRetentionPolicy CreatePolicy(IMessageDispatcher dispatcher, ILogger? logger = null) =>
-        new(new SatelliteErrorQueue("error", dispatcher, new FixedTimeProvider(Now)), logger ?? NullLogger.Instance, new FixedTimeProvider(Now));
+        new(new ManualErrorQueueMove("error", dispatcher, new FixedTimeProvider(Now)), logger ?? NullLogger.Instance, new FixedTimeProvider(Now));
 
     static Subscription Subscription(TimeSpan retention) => new() { MessageRetentionDuration = Duration.FromTimeSpan(retention) };
 

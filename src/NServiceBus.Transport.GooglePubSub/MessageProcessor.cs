@@ -14,7 +14,7 @@ using NServiceBus.Transport;
 /// <summary>
 /// Runs the NServiceBus pipeline for one received message and decides how the pump completes it.
 /// </summary>
-sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, SubscriptionRetentionPolicy? retentionPolicy = null, TimeProvider? timeProvider = null, SubscriptionDeadLetterPolicy? deadLetterPolicy = null)
+sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, ManualErrorQueueMove errorQueue, SubscriptionRetentionPolicy? retentionPolicy = null, TimeProvider? timeProvider = null, SubscriptionDeadLetterPolicy? deadLetterPolicy = null)
 {
     readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
@@ -43,7 +43,17 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 
         var lastDelivery = deadLetterPolicy?.ForDelivery(subscriptionId, deliveryAttempt);
 
-        var (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
+        Dictionary<string, string> receivedHeaders;
+        ReadOnlyMemory<byte> body;
+        try
+        {
+            (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
+        }
+        // See docs/decisions/2026-11-18-unreadable-messages.md.
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return await MoveUnreadableMessage(subscriptionId, message, exception, cancellationToken).ConfigureAwait(false);
+        }
 
         if (receivedHeaders.Remove(PubSubMessageMapper.TimeToBeReceivedAttribute, out var rawTimeToBeReceived)
             && IsExpired(message, rawTimeToBeReceived, clock))
@@ -127,6 +137,21 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 
             retryState.Clear(subscriptionId, message.MessageId);
             return ProcessingOutcome.Ack;
+        }
+    }
+
+    async Task<ProcessingOutcome> MoveUnreadableMessage(string subscriptionId, PubsubMessage message, Exception exception, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await errorQueue.MoveUnreadable(receiveAddress, message, exception, cancellationToken).ConfigureAwait(false);
+            UnreadableMessageLog.MovedToErrorQueue(logger, exception, message.MessageId, subscriptionId);
+            return ProcessingOutcome.Ack;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            criticalErrorAction($"Failed to move message with native ID: `{message.MessageId}` to the error queue", ex, cancellationToken);
+            return ProcessingOutcome.RedeliverAfter(10);
         }
     }
 

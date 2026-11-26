@@ -2,12 +2,15 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using global::Transport.GooglePubSub;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.Logging.Abstractions;
+using NServiceBus.Faults;
 using NUnit.Framework;
 
 [TestFixture]
@@ -293,7 +296,8 @@ public class MessageProcessorTests
                 return Task.FromResult(ErrorHandleResult.Handled);
             },
             (_, _, _) => criticalErrors++,
-            NullLogger.Instance);
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
 
         var outcome = await processor.Process(Subscription, Message()).ConfigureAwait(false);
 
@@ -455,7 +459,200 @@ public class MessageProcessorTests
         });
     }
 
-    MessageProcessor CreateProcessor(TimeProvider? timeProvider = null) =>
+    // Behavior common to every unreadable message (Ack, OnMessage/OnError never called, one dispatch to
+    // the error queue) is covered for all three FromPubsubMessage failure causes by
+    // UnreadableMessage_AnyMappingFailure_MovesToErrorQueueWithoutCallingOnMessageOrOnError. This test is
+    // about the content of the error queue copy specifically.
+    [Test]
+    public async Task UnreadableMessage_BuildsErrorQueueCopyWithTransformedHeaders()
+    {
+        var dispatcher = new RecordingDispatcher();
+        var processor = CreateProcessor(errorQueue: new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+
+        await processor.Process(Subscription, UnreadableMessage()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            var sent = dispatcher.Operations.Single();
+            Assert.That(sent.Destination, Is.EqualTo("error"));
+            Assert.That(sent.Message.MessageId, Is.EqualTo("native-id"));
+            Assert.That(sent.Message.Body.ToArray(), Is.EqualTo(UnreadableMessage().Data.ToByteArray()));
+            Assert.That(sent.Message.Headers["custom"], Is.EqualTo("original"), "Unrelated attributes carry over unchanged");
+            Assert.That(sent.Message.Headers, Does.Not.ContainKey(PubSubMessageMapper.OverflowHeadersLengthAttribute));
+            Assert.That(sent.Message.Headers, Does.Not.ContainKey(PubSubMessageMapper.TimeToBeReceivedAttribute));
+            Assert.That(sent.Message.Headers[PubSubMessageMapper.UnreadableOverflowHeadersLengthAttribute], Is.EqualTo("not-a-number"));
+            Assert.That(sent.Message.Headers[Headers.MessageId], Is.EqualTo("native-id"));
+            Assert.That(sent.Message.Headers[FaultsHeaderKeys.FailedQ], Is.EqualTo("input"));
+            Assert.That(sent.Message.Headers[FaultsHeaderKeys.ExceptionType], Is.EqualTo(typeof(FormatException).FullName));
+        });
+    }
+
+    [TestCaseSource(nameof(UnreadableMessages))]
+    public async Task UnreadableMessage_AnyMappingFailure_MovesToErrorQueueWithoutCallingOnMessageOrOnError(PubsubMessage message)
+    {
+        var handlerInvoked = false;
+        handler = _ =>
+        {
+            handlerInvoked = true;
+            return Task.CompletedTask;
+        };
+        var dispatcher = new RecordingDispatcher();
+        var processor = CreateProcessor(errorQueue: new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvoked, Is.False);
+            Assert.That(errorContexts, Is.Empty);
+            Assert.That(dispatcher.Operations, Has.Count.EqualTo(1));
+            Assert.That(dispatcher.Operations.Single().Destination, Is.EqualTo("error"));
+        });
+    }
+
+    // FromPubsubMessage throws for three reasons; see docs/decisions/2026-11-18-unreadable-messages.md.
+    static IEnumerable<TestCaseData> UnreadableMessages()
+    {
+        yield return new TestCaseData(UnreadableMessage()).SetName("{m}(OverflowHeadersLength is not a decimal number)");
+
+        yield return new TestCaseData(new PubsubMessage
+        {
+            MessageId = "native-id",
+            Data = ByteString.CopyFromUtf8("{}"),
+            Attributes = { [PubSubMessageMapper.OverflowHeadersLengthAttribute] = "999999" }
+        }).SetName("{m}(OverflowHeadersLength exceeds the size of Data)");
+
+        var invalidJson = "[1,2]"u8.ToArray();
+        var data = new byte[invalidJson.Length + 2];
+        invalidJson.CopyTo(data, 0);
+        "{}"u8.CopyTo(data.AsSpan(invalidJson.Length));
+        yield return new TestCaseData(new PubsubMessage
+        {
+            MessageId = "native-id",
+            Data = ByteString.CopyFrom(data),
+            Attributes = { [PubSubMessageMapper.OverflowHeadersLengthAttribute] = invalidJson.Length.ToString() }
+        }).SetName("{m}(the JSON at the start of Data is not a JSON object)");
+    }
+
+    [Test]
+    public async Task UnreadableMessage_FaultHeadersOverflow_RoundTripsThroughRealSerialization()
+    {
+        // RecordingDispatcher captures the OutgoingMessage as built, bypassing ToPubsubMessage entirely, so
+        // this exercises the real mapper to confirm it, not just MoveUnreadable's own output, round-trips.
+        var dispatcher = new RecordingDispatcher();
+        var errorQueue = new ManualErrorQueueMove("error", dispatcher, TimeProvider.System);
+        var exception = new InvalidOperationException(new string('x', 5_000));
+
+        await errorQueue.MoveUnreadable("input", UnreadableMessage(), exception).ConfigureAwait(false);
+
+        var wireMessage = PubSubMessageMapper.ToPubsubMessage(dispatcher.Operations.Single());
+        var (receivedHeaders, receivedBody) = PubSubMessageMapper.FromPubsubMessage(wireMessage);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(wireMessage.Attributes, Contains.Key(PubSubMessageMapper.OverflowHeadersLengthAttribute),
+                "The oversized fault headers should overflow into the body, the same as any other message");
+            Assert.That(receivedBody.ToArray(), Is.EqualTo(UnreadableMessage().Data.ToByteArray()),
+                "The original unreadable message's raw body must still come through unchanged");
+            Assert.That(receivedHeaders[FaultsHeaderKeys.ExceptionType], Is.EqualTo(typeof(InvalidOperationException).FullName));
+            Assert.That(receivedHeaders[FaultsHeaderKeys.Message], Is.EqualTo(exception.Message));
+            Assert.That(receivedHeaders[PubSubMessageMapper.UnreadableOverflowHeadersLengthAttribute], Is.EqualTo("not-a-number"));
+        });
+    }
+
+    [Test]
+    public async Task UnreadableMessage_LogsOnceAtError()
+    {
+        var logger = new CapturingLogger();
+        var dispatcher = new RecordingDispatcher();
+        var processor = new MessageProcessor("input",
+            (_, _) => throw new InvalidOperationException("Must not be called"),
+            (_, _) => throw new InvalidOperationException("Must not be called"),
+            (_, _, _) => Assert.Fail("Critical error raised"),
+            logger,
+            new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+
+        await processor.Process(Subscription, UnreadableMessage()).ConfigureAwait(false);
+
+        Assert.That(logger.Errors.Single(), Does.Contain("native-id").And.Contain(Subscription));
+    }
+
+    [Test]
+    public async Task UnreadableMessage_MessageIdHeaderAlreadyPresent_IsNotOverwritten()
+    {
+        var dispatcher = new RecordingDispatcher();
+        var processor = CreateProcessor(errorQueue: new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+        var message = UnreadableMessage();
+        message.Attributes[Headers.MessageId] = "sender-assigned-id";
+
+        await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.That(dispatcher.Operations.Single().Message.Headers[Headers.MessageId], Is.EqualTo("sender-assigned-id"));
+    }
+
+    [Test]
+    public async Task UnreadableMessage_AlreadyAcknowledged_DoesNotMoveAgain()
+    {
+        var dispatcher = new RecordingDispatcher();
+        var processor = CreateProcessor(errorQueue: new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+        processor.RecordFailedAcknowledgement(Subscription, "native-id");
+
+        var outcome = await processor.Process(Subscription, UnreadableMessage()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(dispatcher.Operations, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task UnreadableMessage_MoveFails_RaisesCriticalErrorAndRedeliversAfter10Seconds()
+    {
+        var dispatcher = new RecordingDispatcher { Fail = true };
+        var criticalErrors = 0;
+        var processor = new MessageProcessor("input",
+            (_, _) => throw new InvalidOperationException("Must not be called"),
+            (_, _) => throw new InvalidOperationException("Must not be called"),
+            (_, _, _) => criticalErrors++,
+            NullLogger.Instance,
+            new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+
+        var outcome = await processor.Process(Subscription, UnreadableMessage()).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.RedeliverAfter(10)));
+            Assert.That(criticalErrors, Is.EqualTo(1));
+        });
+    }
+
+    sealed class RecordingDispatcher : IMessageDispatcher
+    {
+        public List<UnicastTransportOperation> Operations { get; } = [];
+        public bool Fail { get; init; }
+
+        public Task Dispatch(TransportOperations outgoingMessages, TransportTransaction transaction, CancellationToken cancellationToken = default)
+        {
+            Operations.AddRange(outgoingMessages.UnicastTransportOperations);
+            return Fail ? Task.FromException(new InvalidOperationException("Error queue unavailable")) : Task.CompletedTask;
+        }
+    }
+
+    static PubsubMessage UnreadableMessage() => new()
+    {
+        MessageId = "native-id",
+        Data = ByteString.CopyFromUtf8("{}"),
+        Attributes =
+        {
+            ["custom"] = "original",
+            [PubSubMessageMapper.OverflowHeadersLengthAttribute] = "not-a-number",
+            [PubSubMessageMapper.TimeToBeReceivedAttribute] = "00:01:00"
+        }
+    };
+
+    MessageProcessor CreateProcessor(TimeProvider? timeProvider = null, ManualErrorQueueMove? errorQueue = null) =>
         new(
             "input",
             (context, _) => handler(context),
@@ -466,6 +663,7 @@ public class MessageProcessorTests
             },
             (_, _, _) => Assert.Fail("Critical error raised"),
             NullLogger.Instance,
+            errorQueue ?? UnexpectedErrorQueue.Instance,
             timeProvider: timeProvider);
 
     sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

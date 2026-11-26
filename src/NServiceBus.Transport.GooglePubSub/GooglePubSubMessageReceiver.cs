@@ -18,6 +18,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly ILogger logger;
     readonly SubscriptionRetentionPolicy retentionPolicy;
     readonly SubscriptionDeadLetterPolicy deadLetterPolicy;
+    readonly ManualErrorQueueMove errorQueueMove;
     readonly GooglePubSubSubscriptionManager? subscriptionManager;
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
@@ -52,9 +53,9 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         this.criticalErrorAction = criticalErrorAction;
         this.factory = factory;
         this.logger = logger;
-        var satelliteErrorQueue = new SatelliteErrorQueue(errorQueue, dispatcher, TimeProvider.System);
-        retentionPolicy = new SubscriptionRetentionPolicy(satelliteErrorQueue, logger, TimeProvider.System);
-        deadLetterPolicy = new SubscriptionDeadLetterPolicy(satelliteErrorQueue, logger, defaultPolicyRetries);
+        errorQueueMove = new ManualErrorQueueMove(errorQueue, dispatcher, TimeProvider.System);
+        retentionPolicy = new SubscriptionRetentionPolicy(errorQueueMove, logger, TimeProvider.System);
+        deadLetterPolicy = new SubscriptionDeadLetterPolicy(errorQueueMove, logger, defaultPolicyRetries);
         subscriptionManager = usePublishSubscribe ? new GooglePubSubSubscriptionManager(settings, receiveAddress, topology, this, setupInfrastructure, factory) : null;
     }
 
@@ -68,7 +69,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         this.limitations = limitations;
         concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, retentionPolicy, TimeProvider.System, deadLetterPolicy);
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, errorQueueMove, retentionPolicy, TimeProvider.System, deadLetterPolicy);
 
         if (subscriptionManager is null)
         {

@@ -12,7 +12,7 @@ using NServiceBus.Transport;
 /// Reads subscription retention and protects delayed retries from publish-time expiration. For
 /// satellites, also moves delayed retries that the transport cannot schedule to the error queue.
 /// </summary>
-sealed class SubscriptionRetentionPolicy(SatelliteErrorQueue errorQueue, ILogger logger, TimeProvider timeProvider)
+sealed class SubscriptionRetentionPolicy(ManualErrorQueueMove errorQueue, ILogger logger, TimeProvider timeProvider)
 {
     readonly ConcurrentDictionary<string, TimeSpan> subscriptions = new(StringComparer.Ordinal);
 
