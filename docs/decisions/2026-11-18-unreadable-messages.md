@@ -8,7 +8,7 @@ In this transport only one step runs before `MessageContext` exists and can fail
 
 `MessageProcessor.Process` does not catch that exception. `SubscriptionPump.ProcessMessage` logs it at `Error` and completes the message with an ack deadline of 0. Pub/Sub redelivers the message immediately, and the cycle repeats until subscription retention expires, which is 7 days with the subscription the installer creates. Each cycle logs an error and takes a concurrency slot.
 
-Pub/Sub has an optional [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) feature which this decision assumes will be [honoured](2026-11-18-dead-letter-topic.md) as proposed in [#56](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/56).
+Pub/Sub has an optional [dead-letter topic](https://cloud.google.com/pubsub/docs/handling-failures) feature, which the transport honors; see [Honor a dead-letter topic configured on a subscription](2026-11-18-dead-letter-topic.md).
 
 A failed dispatch to the error queue raises a critical error in the transport's other paths that move a message there. When core's move to the error queue fails inside `OnError`, `MessageProcessor` raises a critical error, as core's [recoverability contract](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#when-onerror-throws) requires. The satellite fallback described in [Delay retries by setting the ack deadline](2026-10-15-delayed-retries-ack-deadline.md) does the same.
 
@@ -44,7 +44,7 @@ When the acknowledgment fails after a successful move, the receiver records the 
 - Moving to the error queue and acknowledging are not atomic. If the acknowledgment fails and the cache entry is evicted or another endpoint instance receives the redelivery, the error queue gets a duplicate.
 - The error queue copy differs from the received message in one attribute name and the added fault headers. A consumer that reads the error topic without NServiceBus sees those differences.
 - A move to the error queue that keeps failing, for example because the error queue topic is missing, raises a critical error for each attempt and delays the message by 10 seconds per attempt until subscription retention expires, a configured dead-letter policy forwards the message (see above), or the critical error action stops the endpoint. A missing error queue is reported the same way whether a handler failed or the receiver could not read the message. Each unreadable message raises its own critical error every 10 seconds. The `ConnectionCircuitBreaker` for StreamingPull reconnects (see [Receive via SubscriberServiceApiClient's StreamingPull](2026-10-20-streaming-pull.md)) only arms on connection failures in `PullMessages`; it does not see these per-message failures, and accepts not combining them, because the same failure already raises one uncombined critical error per failed message on the `OnError` path.
-- `docs/message-headers.md` describes the overflow format and gains a section on unreadable overflow headers when this is implemented.
+- [Unreadable overflow headers](../message-headers.md#unreadable-overflow-headers) in `docs/message-headers.md` describes the renamed attribute.
 
 ## Alternative approaches
 
