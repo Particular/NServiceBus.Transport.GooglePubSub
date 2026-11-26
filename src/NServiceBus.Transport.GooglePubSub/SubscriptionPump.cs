@@ -41,6 +41,7 @@ sealed partial class SubscriptionPump
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
     readonly TimeSpan keepAliveInterval;
+    readonly TimeProvider timeProvider;
     readonly ConnectionCircuitBreaker circuitBreaker;
 
     // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
@@ -60,7 +61,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, TimeProvider? timeProvider = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -70,7 +71,8 @@ sealed partial class SubscriptionPump
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
-        circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, criticalErrorThreshold);
+        this.timeProvider = timeProvider ?? TimeProvider.System;
+        circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
     }
 
     public void Start()
@@ -161,7 +163,7 @@ sealed partial class SubscriptionPump
 
                 try
                 {
-                    await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(backoff, timeProvider, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -220,7 +222,7 @@ sealed partial class SubscriptionPump
         {
             while (true)
             {
-                await Task.Delay(keepAliveInterval, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(keepAliveInterval, timeProvider, cancellationToken).ConfigureAwait(false);
                 await stream.WriteAsync(new StreamingPullRequest()).ConfigureAwait(false);
             }
         }
@@ -439,7 +441,7 @@ sealed partial class SubscriptionPump
 
     // Arms on the first failure of a stream that never becomes healthy; Reset disarms it. Raises the
     // critical error at most once per outage, once armed for Threshold without a healthy stream.
-    sealed class ConnectionCircuitBreaker(string subscriptionId, Action<string, Exception, CancellationToken> criticalErrorAction, TimeSpan? threshold = null)
+    sealed class ConnectionCircuitBreaker(string subscriptionId, Action<string, Exception, CancellationToken> criticalErrorAction, TimeProvider timeProvider, TimeSpan? threshold = null)
     {
         // Deliberately chosen, not measured against a specific incident: long enough that a brief
         // reconnect storm does not raise a critical error, short enough that a subscription that is
@@ -458,9 +460,10 @@ sealed partial class SubscriptionPump
 
         public void OnFailure(Exception exception, CancellationToken cancellationToken = default)
         {
-            unhealthySince ??= DateTimeOffset.UtcNow;
+            var now = timeProvider.GetUtcNow();
+            unhealthySince ??= now;
 
-            if (criticalErrorRaised || DateTimeOffset.UtcNow - unhealthySince < threshold)
+            if (criticalErrorRaised || now - unhealthySince < threshold)
             {
                 return;
             }
