@@ -14,7 +14,7 @@ using NServiceBus.Transport;
 /// <summary>
 /// Runs the NServiceBus pipeline for one received message and decides how the pump completes it.
 /// </summary>
-sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, SubscriptionRetentionPolicy? retentionPolicy = null, TimeProvider? timeProvider = null, SubscriptionDeadLetterPolicy? deadLetterPolicy = null, ManualErrorQueueMove? errorQueue = null)
+sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, ManualErrorQueueMove errorQueue, SubscriptionRetentionPolicy? retentionPolicy = null, TimeProvider? timeProvider = null, SubscriptionDeadLetterPolicy? deadLetterPolicy = null)
 {
     readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
@@ -49,8 +49,8 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
         {
             (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
         }
-        // errorQueue is null only in tests that do not exercise this path; see docs/decisions/2026-11-18-unreadable-messages.md.
-        catch (Exception exception) when (errorQueue is not null && (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
+        // See docs/decisions/2026-11-18-unreadable-messages.md.
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return await MoveUnreadableMessage(subscriptionId, message, exception, cancellationToken).ConfigureAwait(false);
         }
@@ -144,7 +144,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
     {
         try
         {
-            await errorQueue!.MoveUnreadable(receiveAddress, message, exception, cancellationToken).ConfigureAwait(false);
+            await errorQueue.MoveUnreadable(receiveAddress, message, exception, cancellationToken).ConfigureAwait(false);
             UnreadableMessageLog.MovedToErrorQueue(logger, exception, message.MessageId, subscriptionId);
             return ProcessingOutcome.Ack;
         }

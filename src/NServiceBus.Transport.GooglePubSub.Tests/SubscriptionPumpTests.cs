@@ -60,7 +60,8 @@ public class SubscriptionPumpTests
             },
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => { },
-            NullLogger.Instance);
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
         var pump = CreatePump(client, maxConcurrency: 1, processor);
 
         pump.Start();
@@ -99,7 +100,8 @@ public class SubscriptionPumpTests
             },
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => { },
-            NullLogger.Instance);
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
         var pump = CreatePump(client, maxConcurrency: 1, processor);
 
         pump.Start();
@@ -448,7 +450,8 @@ public class SubscriptionPumpTests
             },
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => { },
-            NullLogger.Instance);
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
         using var limiter = new SemaphoreSlim(0, 1);
         var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, (_, _, _) => { }, NullLogger.Instance);
 
@@ -490,7 +493,8 @@ public class SubscriptionPumpTests
             },
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => { },
-            NullLogger.Instance);
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
         var pump = CreatePump(client, maxConcurrency: 1, processor);
 
         pump.Start();
@@ -537,7 +541,7 @@ public class SubscriptionPumpTests
 
     static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
-            processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance),
+            processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
             criticalErrorThreshold: criticalErrorThreshold,

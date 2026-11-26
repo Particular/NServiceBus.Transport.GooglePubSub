@@ -296,7 +296,8 @@ public class MessageProcessorTests
                 return Task.FromResult(ErrorHandleResult.Handled);
             },
             (_, _, _) => criticalErrors++,
-            NullLogger.Instance);
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
 
         var outcome = await processor.Process(Subscription, Message()).ConfigureAwait(false);
 
@@ -570,7 +571,7 @@ public class MessageProcessorTests
             (_, _) => throw new InvalidOperationException("Must not be called"),
             (_, _, _) => Assert.Fail("Critical error raised"),
             logger,
-            errorQueue: new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+            new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
 
         await processor.Process(Subscription, UnreadableMessage()).ConfigureAwait(false);
 
@@ -616,7 +617,7 @@ public class MessageProcessorTests
             (_, _) => throw new InvalidOperationException("Must not be called"),
             (_, _, _) => criticalErrors++,
             NullLogger.Instance,
-            errorQueue: new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
+            new ManualErrorQueueMove("error", dispatcher, TimeProvider.System));
 
         var outcome = await processor.Process(Subscription, UnreadableMessage()).ConfigureAwait(false);
 
@@ -662,8 +663,8 @@ public class MessageProcessorTests
             },
             (_, _, _) => Assert.Fail("Critical error raised"),
             NullLogger.Instance,
-            timeProvider: timeProvider,
-            errorQueue: errorQueue);
+            errorQueue ?? UnexpectedErrorQueue.Instance,
+            timeProvider: timeProvider);
 
     sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
