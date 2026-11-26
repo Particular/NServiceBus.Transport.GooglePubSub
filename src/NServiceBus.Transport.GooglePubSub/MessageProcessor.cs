@@ -36,12 +36,12 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
     // deliveryAttempt is the received message's delivery_attempt, which is 0 when the subscription has no dead-letter policy.
     public async Task<ProcessingOutcome> Process(string subscriptionId, PubsubMessage message, int deliveryAttempt = 0, CancellationToken cancellationToken = default)
     {
-        var lastDelivery = deadLetterPolicy?.ForDelivery(subscriptionId, deliveryAttempt);
-
         if (messagesToBeAcknowledged.TryGet((subscriptionId, message.MessageId), out _))
         {
             return ProcessingOutcome.Ack;
         }
+
+        var lastDelivery = deadLetterPolicy?.ForDelivery(subscriptionId, deliveryAttempt);
 
         var (receivedHeaders, body) = PubSubMessageMapper.FromPubsubMessage(message);
 
@@ -89,6 +89,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
                 transportTransaction.Set(new RecoveringMessage(receiveAddress, errorContext.MessageId, errorContext.DelayedDeliveriesPerformed + 1));
                 result = await onError(errorContext, cancellationToken).ConfigureAwait(false);
 
+                //satellite recoverability bypasses the pipeline, so it must handle the last delivery itself. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
                 if (lastDelivery is not null
                     && await deadLetterPolicy!.MoveToErrorIfRetryRequested(errorContext, result, lastDelivery, cancellationToken).ConfigureAwait(false))
                 {

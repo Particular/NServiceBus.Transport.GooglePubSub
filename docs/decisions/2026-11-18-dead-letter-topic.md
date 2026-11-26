@@ -52,6 +52,7 @@ Implemented in [pull request #56](https://github.com/Particular/NServiceBus.Tran
   - Neither setting keeps a message longer than 31 days.
 - When an endpoint unsubscribes from an event, the subscription manager deletes the event subscription, and a later `Subscribe` creates it without a dead-letter policy. The topology documentation states this. Users who need a policy on event subscriptions create them during deployment.
 - `docs/topology.md` describes the supported configuration: the attempt threshold, the IAM roles, a subscription on the dead-letter topic, and its expiration and retention. `docs/configuration.md` describes the startup warning.
+- In raw mode, the host has no recoverability policy and `HostSettings.CoreSettings` is `null`, so the receiver computes no required-attempts value and never marks a last delivery. The transport takes no action on it; Pub/Sub applies the dead-letter policy on its own, the same as when the transport does not read the policy at all. The missing-roles warning still applies, because it does not depend on core settings.
 
 ## Alternative approaches
 
