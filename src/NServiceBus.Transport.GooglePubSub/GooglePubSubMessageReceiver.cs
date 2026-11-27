@@ -188,7 +188,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
             Configure(subscriptionId, subscription);
         }
 
-        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration);
+        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, isEventSubscription: subscriptionId != ReceiveAddress);
         pump.Start();
 
         return pump;

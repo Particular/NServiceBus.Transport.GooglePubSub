@@ -31,6 +31,7 @@ These pages describe the current design. While the package version is at most 1.
 - [Create a missing event topic before the first publish to it](decisions/2026-11-20-publisher-creates-missing-event-topics.md) — why the dispatcher creates a missing event topic itself
 - [Honor a dead-letter topic configured on a subscription](decisions/2026-11-18-dead-letter-topic.md) — how recoverability fits within Pub/Sub's delivery attempt budget, and why the transport moves a message to the error queue on its last delivery
 - [Move messages the receiver cannot read to the error queue](decisions/2026-11-18-unreadable-messages.md) — where a message whose overflow headers cannot be read goes, and why the error queue copy is changed so ServiceControl can read it
+- [Don't raise a critical error for a deleted event subscription](decisions/2026-11-26-unsubscribe-multi-instance.md) — why a shared event subscription deleted by another instance or deployment no longer stops the endpoint
 - [Dead-letter delivery attempt measurements](appendices/dead-letter-delivery-attempts.md) — how Pub/Sub counts `delivery_attempt` for each way of completing a message, and when it forwards to the dead-letter topic
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss

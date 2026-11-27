@@ -41,6 +41,7 @@ sealed partial class SubscriptionPump
     readonly ILogger logger;
     readonly TimeSpan maxLeaseDuration;
     readonly TimeSpan keepAliveInterval;
+    readonly bool isEventSubscription;
     readonly ConnectionCircuitBreaker circuitBreaker;
 
     // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
@@ -60,7 +61,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, bool isEventSubscription = false)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -70,6 +71,7 @@ sealed partial class SubscriptionPump
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
+        this.isEventSubscription = isEventSubscription;
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, criticalErrorThreshold);
     }
 
@@ -156,7 +158,13 @@ sealed partial class SubscriptionPump
                         LogStreamFailed(logger, ex, subscriptionName.SubscriptionId, backoff);
                     }
 
-                    circuitBreaker.OnFailure(ex, cancellationToken);
+                    // A deleted event subscription is expected whenever something deliberately deletes it -
+                    // another instance calling Unsubscribe, or a direct deletion of the native subscription -
+                    // while this instance still runs.
+                    if (!(isEventSubscription && IsDeletedSubscription(ex)))
+                    {
+                        circuitBreaker.OnFailure(ex, cancellationToken);
+                    }
                 }
 
                 try
@@ -423,6 +431,11 @@ sealed partial class SubscriptionPump
     // These statuses mean retrying the same subscription will not succeed on its own
     static bool IsUnrecoverable(Exception exception) =>
         exception is RpcException { StatusCode: StatusCode.NotFound or StatusCode.PermissionDenied or StatusCode.FailedPrecondition };
+
+    // Unlike PermissionDenied/FailedPrecondition, NotFound specifically means the subscription object
+    // itself is gone. See docs/decisions/2026-11-26-unsubscribe-multi-instance.md.
+    static bool IsDeletedSubscription(Exception exception) =>
+        exception is RpcException { StatusCode: StatusCode.NotFound };
 
     // A stream counts as healthy once it delivers a response, or stays open past HealthyStreamThreshold
     // even with none - an idle subscription's stream is still recycled on Pub/Sub's own schedule.
