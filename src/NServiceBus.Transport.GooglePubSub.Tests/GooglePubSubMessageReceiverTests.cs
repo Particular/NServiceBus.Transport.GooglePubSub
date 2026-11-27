@@ -423,6 +423,30 @@ public class GooglePubSubMessageReceiverTests
         Assert.That(receiver.PumpedSubscriptionIds(), Is.Empty);
     }
 
+    // See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    [Test]
+    public async Task EventSubscription_DeletedByAnotherInstance_StopsPumpingAndCanResubscribe()
+    {
+        var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
+
+        var stream = await receiver.Client.LatestStream(EventSubscription).ConfigureAwait(false);
+        stream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        Assert.That(SpinWait.SpinUntil(() => !receiver.PumpedSubscriptionIds().Contains(EventSubscription), Timeout), Is.True,
+            "The deleted event subscription should be forgotten, not just stopped.");
+        Assert.That(receiver.Logger.Warnings, Has.Some.Contains(EventSubscription).And.Contains("no longer exists"));
+
+        // The main queue is unaffected and keeps running throughout.
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+
+        // A later Subscribe is not blocked by a stale, already-completed pump entry.
+        await receiver.Subscribe().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(EventSubscription, 2).ConfigureAwait(false);
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
+
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
     static Subscription Subscription(string subscriptionId, string topic) => new()
     {
         SubscriptionName = SubscriptionName.FromProjectSubscription("project", subscriptionId),

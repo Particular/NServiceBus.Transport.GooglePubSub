@@ -41,6 +41,7 @@ sealed partial class SubscriptionPump
     readonly TimeSpan keepAliveInterval;
     readonly TimeSpan silenceTimeout;
     readonly TimeProvider timeProvider;
+    readonly Action<string, CancellationToken>? subscriptionDeleted;
     readonly ConnectionCircuitBreaker circuitBreaker;
 
     // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
@@ -60,7 +61,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, TimeProvider? timeProvider = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null,  CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -70,6 +71,7 @@ sealed partial class SubscriptionPump
         this.logger = logger;
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
+        this.subscriptionDeleted = subscriptionDeleted;
         silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
@@ -446,6 +448,11 @@ sealed partial class SubscriptionPump
     static bool IsUnrecoverable(Exception exception) =>
         exception is RpcException { StatusCode: StatusCode.NotFound or StatusCode.PermissionDenied or StatusCode.FailedPrecondition };
 
+    // Unlike PermissionDenied/FailedPrecondition, NotFound specifically means the subscription object
+    // itself is gone. See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    static bool IsDeletedSubscription(Exception exception) =>
+        exception is RpcException { StatusCode: StatusCode.NotFound };
+        
     // A stream counts as healthy only once it delivers a response, a keepalive reply included; time
     // alone does not count. A stream that then delivers nothing for silenceTimeout is treated as dead.
     // See docs/decisions/2026-10-20-streaming-pull.md.
@@ -530,6 +537,9 @@ sealed partial class SubscriptionPump
 
     [LoggerMessage(LogLevel.Information, "The StreamingPull connection to subscription '{SubscriptionId}' ended after becoming healthy, most likely Pub/Sub's periodic close. Reconnecting.")]
     static partial void LogStreamEndedAfterBecomingHealthy(ILogger logger, Exception exception, string subscriptionId);
+
+    [LoggerMessage(LogLevel.Warning, "Subscription '{SubscriptionId}' no longer exists. The receiver has stopped pumping it.")]
+    static partial void LogEventSubscriptionDeleted(ILogger logger, Exception exception, string subscriptionId);
 
     [LoggerMessage(LogLevel.Error, "Processing message '{MessageId}' from subscription '{SubscriptionId}' failed unexpectedly. The message will be redelivered.")]
     static partial void LogProcessingFailed(ILogger logger, Exception exception, string messageId, string subscriptionId);

@@ -119,7 +119,9 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     }
 
     /// <summary>
-    /// Forgets the subscription and stops pumping it, if it's currently running. Called by the subscription manager.
+    /// Forgets the subscription and stops pumping it, if it's currently running. Called by the subscription
+    /// manager, and by a pump that found its own subscription deleted; see
+    /// docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
     /// </summary>
     internal Task StopSubscriptionPump(string subscriptionId, CancellationToken cancellationToken = default)
     {
@@ -188,7 +190,13 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
             Configure(subscriptionId, subscription);
         }
 
-        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration);
+        // Only an event subscription can be deleted out from under a healthy instance by another
+        // instance's Unsubscribe or a deployment step; the main queue's own subscription has no such
+        // benign explanation, so it keeps the existing retry-and-critical-error behavior.
+        Action<string, CancellationToken>? subscriptionDeleted = subscriptionId == ReceiveAddress
+            ? null
+            : (id, ct) => { _ = StopSubscriptionPump(id, ct); };
+        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, subscriptionDeleted: subscriptionDeleted);
         pump.Start();
 
         return pump;

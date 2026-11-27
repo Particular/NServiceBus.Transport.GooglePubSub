@@ -492,6 +492,100 @@ public class SubscriptionPumpTests
         });
     }
 
+    // A deleted main-queue subscription has no benign explanation - still raises, unchanged.
+    [Test]
+    public async Task MainQueue_DeletedSubscription_PersistsPastThreshold_RaisesCriticalError()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(criticalErrors, Has.Count.EqualTo(1));
+    }
+
+    // A deleted event subscription is expected whenever something deliberately deletes it - another
+    // instance calling Unsubscribe, or a direct deletion of the native subscription - while this
+    // instance still runs. The pump retires itself instead of retrying forever or raising a critical
+    // error. See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    [Test]
+    public async Task EventSubscription_DeletedSubscription_StopsPumpWithoutRaisingCriticalError()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await WaitUntil(() => !deletedSubscriptionIds.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(SpinWait.SpinUntil(() => PullLoop(pump)!.IsCompleted, TimeSpan.FromSeconds(5)), Is.True,
+            "The pull loop should end on its own instead of retrying a subscription that no longer exists.");
+
+        // Stop must still complete cleanly on a pump that already retired its own pull loop.
+        await pump.Stop().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deletedSubscriptionIds, Has.Count.EqualTo(1));
+            Assert.That(deletedSubscriptionIds.Single(), Is.EqualTo(TestSubscription.SubscriptionId));
+            Assert.That(criticalErrors, Is.Empty);
+            Assert.That(client.StreamsRemaining, Is.EqualTo(0), "The pump should not open another stream after retiring.");
+        });
+    }
+
+    // A genuine permission problem on an event subscription is not "someone unsubscribed" - still raises.
+    [Test]
+    public async Task EventSubscription_PermissionDenied_PersistsPastThreshold_RaisesCriticalError()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.PermissionDenied, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.PermissionDenied, "simulated")));
+
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(criticalErrors, Has.Count.EqualTo(1));
+            Assert.That(deletedSubscriptionIds, Is.Empty);
+        });
+    }
+
     [Test]
     public async Task Stop_NacksMessageWaitingForSlotWithoutWaitingForInFlightHandler()
     {
@@ -650,6 +744,9 @@ public class SubscriptionPumpTests
     static CancellationTokenSource PullCancellation(SubscriptionPump pump) =>
         (CancellationTokenSource)typeof(SubscriptionPump).GetField("pullCancellation", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump)!;
 
+    static Task? PullLoop(SubscriptionPump pump) =>
+        (Task?)typeof(SubscriptionPump).GetField("pullLoop", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump);
+
     static async Task WaitUntil(Func<bool> condition, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -683,14 +780,15 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, TimeProvider? timeProvider = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
             criticalErrorThreshold: criticalErrorThreshold,
             keepAliveInterval: keepAliveInterval,
-            timeProvider: timeProvider);
+            subscriptionDeleted: subscriptionDeleted,
+            timeProvider: timeProvider);            
 
     sealed class FakeStream
     {
@@ -803,6 +901,8 @@ public class SubscriptionPumpTests
     sealed class FakeSubscriberServiceApiClient : SubscriberServiceApiClient
     {
         readonly ConcurrentQueue<FakeStream> streamsToReturn = new();
+
+        public int StreamsRemaining => streamsToReturn.Count;
 
         public ConcurrentBag<IReadOnlyList<string>> Acknowledged { get; } = [];
         public ConcurrentBag<string> FailedAcknowledgements { get; } = [];
