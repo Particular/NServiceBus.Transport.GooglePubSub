@@ -176,7 +176,7 @@ public class SubscriptionPumpTests
     }
 
     [Test]
-    public async Task ConnectionFailingAfterMoreThanAMinute_CountsAsFailure()
+    public async Task SlowFailingConnectionAttempt_CountsAsFailure()
     {
         var time = new FakeTimeProvider();
         var client = new FakeSubscriberServiceApiClient();
