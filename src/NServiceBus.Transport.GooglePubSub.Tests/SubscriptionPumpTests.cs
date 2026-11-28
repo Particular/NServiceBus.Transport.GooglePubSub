@@ -788,7 +788,7 @@ public class SubscriptionPumpTests
             criticalErrorThreshold: criticalErrorThreshold,
             keepAliveInterval: keepAliveInterval,
             subscriptionDeleted: subscriptionDeleted,
-            timeProvider: timeProvider);            
+            timeProvider: timeProvider);
 
     sealed class FakeStream
     {

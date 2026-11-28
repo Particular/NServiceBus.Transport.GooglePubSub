@@ -61,7 +61,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null,  CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -139,6 +139,18 @@ sealed partial class SubscriptionPump
             // connectivity failure racing with shutdown is still a stop, not a stream failure to back off from.
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
+                return;
+            }
+            // The subscription itself is gone - likely another instance unsubscribed, or a deployment
+            // step deleted it directly. Retrying would never succeed, so the pump retires itself instead
+            // of backing off forever or arming the circuit breaker. Checked before stream-health reasons,
+            // since it is a more specific classification than either. subscriptionDeleted is null for the
+            // main queue's own pump, which has no such benign explanation and keeps the existing behavior.
+            // See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+            catch (Exception ex) when (subscriptionDeleted is not null && IsDeletedSubscription(ex))
+            {
+                LogEventSubscriptionDeleted(logger, ex, subscriptionName.SubscriptionId);
+                subscriptionDeleted(subscriptionName.SubscriptionId, CancellationToken.None);
                 return;
             }
             // Checked before ReceivedResponse, because a stream that went silent usually delivered keepalive replies first.
@@ -452,7 +464,7 @@ sealed partial class SubscriptionPump
     // itself is gone. See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
     static bool IsDeletedSubscription(Exception exception) =>
         exception is RpcException { StatusCode: StatusCode.NotFound };
-        
+
     // A stream counts as healthy only once it delivers a response, a keepalive reply included; time
     // alone does not count. A stream that then delivers nothing for silenceTimeout is treated as dead.
     // See docs/decisions/2026-10-20-streaming-pull.md.
