@@ -423,24 +423,20 @@ public class GooglePubSubMessageReceiverTests
         Assert.That(receiver.PumpedSubscriptionIds(), Is.Empty);
     }
 
+    // A single NotFound only starts the grace period, in case infrastructure-as-code recreates the
+    // subscription under the same ID; it does not forget the subscription immediately. The exact
+    // timing of eventually retiring past the grace period, and the callback this relies on, are covered
+    // at the pump level in SubscriptionPumpTests.cs, where fake time makes that practical to test.
     // See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
     [Test]
-    public async Task EventSubscription_DeletedByAnotherInstance_StopsPumpingAndCanResubscribe()
+    public async Task EventSubscription_DeletedByAnotherInstance_KeepsPumpingWithinGracePeriod()
     {
         var receiver = await Receiver.Start(subscribeBeforeStart: true).ConfigureAwait(false);
 
         var stream = await receiver.Client.LatestStream(EventSubscription).ConfigureAwait(false);
         stream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
 
-        Assert.That(SpinWait.SpinUntil(() => !receiver.PumpedSubscriptionIds().Contains(EventSubscription), Timeout), Is.True,
-            "The deleted event subscription should be forgotten, not just stopped.");
-        Assert.That(receiver.Logger.Warnings, Has.Some.Contains(EventSubscription).And.Contains("no longer exists"));
-
-        // The main queue is unaffected and keeps running throughout.
-        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
-
-        // A later Subscribe is not blocked by a stale, already-completed pump entry.
-        await receiver.Subscribe().ConfigureAwait(false);
+        // The pump reconnects instead of retiring, and the main queue is unaffected throughout.
         await receiver.Client.WaitForStreams(EventSubscription, 2).ConfigureAwait(false);
         Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
 

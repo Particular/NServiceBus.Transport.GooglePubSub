@@ -519,28 +519,39 @@ public class SubscriptionPumpTests
     }
 
     // A deleted event subscription is expected whenever something deliberately deletes it - another
-    // instance calling Unsubscribe, or a direct deletion of the native subscription - while this
-    // instance still runs. The pump retires itself instead of retrying forever or raising a critical
-    // error. See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    // instance calling Unsubscribe, a direct deletion of the native subscription, or infrastructure-as-
+    // code replacing it under the same ID - while this instance still runs. The pump retries for the
+    // grace period in case it comes back, then retires itself instead of retrying forever or raising a
+    // critical error. See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
     [Test]
-    public async Task EventSubscription_DeletedSubscription_StopsPumpWithoutRaisingCriticalError()
+    public async Task EventSubscription_DeletedSubscription_PersistsPastGracePeriod_StopsPumpWithoutRaisingCriticalError()
     {
+        var time = new FakeTimeProvider();
         var client = new FakeSubscriberServiceApiClient();
         var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
         var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
         var deletedSubscriptionIds = new ConcurrentQueue<string>();
         var pump = CreatePump(client, maxConcurrency: 1,
             criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
             criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
-            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId));
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId),
+            timeProvider: time);
 
         pump.Start();
         await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
 
+        // The grace period (50ms) is shorter than the mandatory 1-second backoff before the next
+        // attempt, so advancing past that backoff already exceeds it.
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(deletedSubscriptionIds, Is.Empty, "The first NotFound should only start the grace period, not retire the pump.");
+
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
         await WaitUntil(() => !deletedSubscriptionIds.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
         Assert.That(SpinWait.SpinUntil(() => PullLoop(pump)!.IsCompleted, TimeSpan.FromSeconds(5)), Is.True,
-            "The pull loop should end on its own instead of retrying a subscription that no longer exists.");
+            "The pull loop should end on its own instead of retrying a subscription that still appears gone after the grace period.");
 
         // Stop must still complete cleanly on a pump that already retired its own pull loop.
         await pump.Stop().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -551,6 +562,41 @@ public class SubscriptionPumpTests
             Assert.That(deletedSubscriptionIds.Single(), Is.EqualTo(TestSubscription.SubscriptionId));
             Assert.That(criticalErrors, Is.Empty);
             Assert.That(client.StreamsRemaining, Is.EqualTo(0), "The pump should not open another stream after retiring.");
+        });
+    }
+
+    // Covers infrastructure-as-code replacing a subscription under the same ID while instances keep
+    // running: the pump must pick it back up instead of having already retired.
+    [Test]
+    public async Task EventSubscription_DeletedSubscriptionRecreatedWithinGracePeriod_KeepsPumping()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId),
+            timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        // The subscription was recreated under the same ID - the next attempt succeeds.
+        await secondStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
+        await secondStream.ResponseRead(1).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deletedSubscriptionIds, Is.Empty, "A delivery means the subscription came back; the pump must not retire.");
+            Assert.That(criticalErrors, Is.Empty);
         });
     }
 

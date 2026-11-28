@@ -42,6 +42,14 @@ sealed partial class SubscriptionPump
     readonly TimeSpan silenceTimeout;
     readonly TimeProvider timeProvider;
     readonly Action<string, CancellationToken>? subscriptionDeleted;
+    readonly TimeSpan subscriptionNotFoundGracePeriod;
+
+    // Set on the first consecutive NotFound, cleared as soon as a delivery succeeds or a different
+    // failure occurs. Lets a subscription recreated under the same ID - for example by
+    // infrastructure-as-code replacing it after a setting change - be picked back up instead of
+    // retiring the pump the moment it is first seen as missing.
+    DateTimeOffset? subscriptionNotFoundSince;
+
     readonly ConnectionCircuitBreaker circuitBreaker;
 
     // Identifies this pump's StreamingPull session to the service across reconnects. Stable for the
@@ -74,6 +82,8 @@ sealed partial class SubscriptionPump
         this.subscriptionDeleted = subscriptionDeleted;
         silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
         this.timeProvider = timeProvider ?? TimeProvider.System;
+        // Shares the circuit breaker's threshold
+        subscriptionNotFoundGracePeriod = criticalErrorThreshold ?? ConnectionCircuitBreaker.DefaultThreshold;
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
     }
 
@@ -141,17 +151,27 @@ sealed partial class SubscriptionPump
             {
                 return;
             }
-            // The subscription itself is gone - likely another instance unsubscribed, or a deployment
-            // step deleted it directly. Retrying would never succeed, so the pump retires itself instead
-            // of backing off forever or arming the circuit breaker. Checked before stream-health reasons,
-            // since it is a more specific classification than either. subscriptionDeleted is null for the
-            // main queue's own pump, which has no such benign explanation and keeps the existing behavior.
+            // The subscription itself appears gone - likely another instance unsubscribed, a deployment
+            // step deleted it directly, or infrastructure-as-code is replacing it after a setting change.
+            // Retried for subscriptionNotFoundGracePeriod in case it comes back under the same ID; only
+            // past that does the pump retire itself instead of backing off forever or arming the circuit
+            // breaker. Checked before stream-health reasons, since it is a more specific classification
+            // than either. subscriptionDeleted is null for the main queue's own pump, which has no such
+            // benign explanation and keeps the existing behavior.
             // See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
-            catch (Exception ex) when (subscriptionDeleted is not null && IsDeletedSubscription(ex))
+            catch (Exception ex) when (IsDeletedSubscriptionFailure(ex))
             {
-                LogEventSubscriptionDeleted(logger, ex, subscriptionName.SubscriptionId);
-                subscriptionDeleted(subscriptionName.SubscriptionId, CancellationToken.None);
-                return;
+                subscriptionNotFoundSince ??= timeProvider.GetUtcNow();
+
+                if (timeProvider.GetUtcNow() - subscriptionNotFoundSince >= subscriptionNotFoundGracePeriod)
+                {
+                    LogEventSubscriptionDeleted(logger, ex, subscriptionName.SubscriptionId);
+                    // IsDeletedSubscriptionFailure matched, so this is never null here.
+                    subscriptionDeleted!(subscriptionName.SubscriptionId, CancellationToken.None);
+                    return;
+                }
+
+                failure = ex;
             }
             // Checked before ReceivedResponse, because a stream that went silent usually delivered keepalive replies first.
             catch (Exception ex) when (health.WentSilent)
@@ -167,6 +187,13 @@ sealed partial class SubscriptionPump
             catch (Exception ex)
             {
                 failure = ex;
+            }
+
+            // A delivery, or a failure other than a continuing NotFound streak, means the subscription is
+            // not (or no longer) the problem; the next NotFound, if any, starts its grace period over.
+            if (failure is null || !IsDeletedSubscription(failure))
+            {
+                subscriptionNotFoundSince = null;
             }
 
             if (failure is null)
@@ -191,7 +218,12 @@ sealed partial class SubscriptionPump
                 LogStreamFailed(logger, failure, subscriptionName.SubscriptionId, backoff);
             }
 
-            circuitBreaker.OnFailure(failure, cancellationToken);
+            // Still within the grace period for a subscription that might come back - keep retrying
+            // without arming the circuit breaker, the same as a retired pump never would have.
+            if (!IsDeletedSubscriptionFailure(failure))
+            {
+                circuitBreaker.OnFailure(failure, cancellationToken);
+            }
 
             try
             {
@@ -465,6 +497,12 @@ sealed partial class SubscriptionPump
     static bool IsDeletedSubscription(Exception exception) =>
         exception is RpcException { StatusCode: StatusCode.NotFound };
 
+    // NotFound only gets the grace-period treatment when there is somewhere to report it:
+    // subscriptionDeleted is null for the main queue's own pump, which has no such benign
+    // explanation and keeps treating NotFound as unrecoverable.
+    bool IsDeletedSubscriptionFailure(Exception failure) =>
+        subscriptionDeleted is not null && IsDeletedSubscription(failure);
+
     // A stream counts as healthy only once it delivers a response, a keepalive reply included; time
     // alone does not count. A stream that then delivers nothing for silenceTimeout is treated as dead.
     // See docs/decisions/2026-10-20-streaming-pull.md.
@@ -497,7 +535,7 @@ sealed partial class SubscriptionPump
         // Deliberately chosen, not measured against a specific incident: long enough that a brief
         // reconnect storm does not raise a critical error, short enough that a subscription that is
         // never coming back - deleted, missing permission - is not silently invisible for long.
-        static readonly TimeSpan DefaultThreshold = TimeSpan.FromMinutes(2);
+        internal static readonly TimeSpan DefaultThreshold = TimeSpan.FromMinutes(2);
 
         readonly TimeSpan threshold = threshold ?? DefaultThreshold;
         DateTimeOffset? unhealthySince;
