@@ -196,7 +196,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         Action<string, CancellationToken>? subscriptionDeleted = subscriptionId == ReceiveAddress
             ? null
             : (id, ct) => { _ = StopSubscriptionPump(id, ct); };
-        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, subscriptionDeleted: subscriptionDeleted);
+        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, settings.TimeToWaitBeforeTriggeringCircuitBreaker, subscriptionDeleted: subscriptionDeleted);
         pump.Start();
 
         return pump;

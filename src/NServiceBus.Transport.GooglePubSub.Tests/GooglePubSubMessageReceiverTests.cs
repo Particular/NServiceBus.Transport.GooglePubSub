@@ -443,6 +443,50 @@ public class GooglePubSubMessageReceiverTests
         await receiver.Instance.StopReceive().ConfigureAwait(false);
     }
 
+    // Past the grace period, the pump stops itself and the receiver forgets it the same way an
+    // explicit Unsubscribe would - not left as a stale entry that blocks a later Subscribe. A short
+    // real threshold keeps this practical without needing a TimeProvider seam on the receiver itself;
+    // precise grace-period timing is covered at the pump level in SubscriptionPumpTests.cs.
+    // See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    [Test]
+    public async Task EventSubscription_DeletedSubscription_PersistsPastGracePeriod_StopsPumpingAndCanResubscribe()
+    {
+        var receiver = await Receiver.Start(subscribeBeforeStart: true, timeToWaitBeforeTriggeringCircuitBreaker: TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
+
+        var firstStream = await receiver.Client.LatestStream(EventSubscription).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+        await receiver.Client.WaitForStreams(EventSubscription, 2).ConfigureAwait(false);
+
+        var secondStream = await receiver.Client.LatestStream(EventSubscription).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        // The backoff between the two failures already exceeds the 50 ms threshold, so this second
+        // NotFound retires the pump instead of reconnecting again.
+        await WaitUntil(() => !receiver.PumpedSubscriptionIds().Contains(EventSubscription), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input }));
+
+        await receiver.Subscribe().ConfigureAwait(false);
+        await receiver.Client.WaitForStreams(EventSubscription, 3).ConfigureAwait(false);
+        Assert.That(receiver.PumpedSubscriptionIds(), Is.EqualTo(new[] { Input, EventSubscription }));
+
+        await receiver.Instance.StopReceive().ConfigureAwait(false);
+    }
+
+    static async Task WaitUntil(Func<bool> condition, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                Assert.Fail("Condition was not met within the timeout.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     static Subscription Subscription(string subscriptionId, string topic) => new()
     {
         SubscriptionName = SubscriptionName.FromProjectSubscription("project", subscriptionId),
@@ -481,9 +525,9 @@ public class GooglePubSubMessageReceiverTests
 
         public GooglePubSubMessageReceiver Instance { get; private set; } = null!;
 
-        public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, CancellationToken cancellationToken = default)
+        public static async Task<Receiver> Start(bool subscribeBeforeStart = false, Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, TimeSpan? timeToWaitBeforeTriggeringCircuitBreaker = null, CancellationToken cancellationToken = default)
         {
-            var receiver = await Initialize(existingSubscriptions, setupInfrastructure, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var receiver = await Initialize(existingSubscriptions, setupInfrastructure, timeToWaitBeforeTriggeringCircuitBreaker: timeToWaitBeforeTriggeringCircuitBreaker, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (subscribeBeforeStart)
             {
@@ -501,11 +545,11 @@ public class GooglePubSubMessageReceiverTests
             return receiver;
         }
 
-        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, Action<PubSubEventTopology>? configureTopology = null, CancellationToken cancellationToken = default)
+        public static async Task<Receiver> Initialize(Subscription[]? existingSubscriptions = null, bool setupInfrastructure = false, Action<PubSubEventTopology>? configureTopology = null, TimeSpan? timeToWaitBeforeTriggeringCircuitBreaker = null, CancellationToken cancellationToken = default)
         {
             var receiver = new Receiver();
             receiver.Client.ExistingSubscriptions = existingSubscriptions ?? [];
-            var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" }).CreateSettings(cancellationToken).ConfigureAwait(false);
+            var settings = await new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project", TimeToWaitBeforeTriggeringCircuitBreaker = timeToWaitBeforeTriggeringCircuitBreaker }).CreateSettings(cancellationToken).ConfigureAwait(false);
 
             // The factory has no seam for the subscriber admin client; seed its cache instead.
             var factory = new PubSubClientFactory(settings, null);

@@ -40,7 +40,8 @@ public class GooglePubSubTransport : TransportDefinition
             PublishBatchDelay = options.PublishBatchDelay,
             ServiceEndpoint = options.ServiceEndpoint,
             EmulatorDetection = options.EmulatorDetection,
-            MaxAutoLeaseRenewalDuration = options.MaxAutoLeaseRenewalDuration
+            MaxAutoLeaseRenewalDuration = options.MaxAutoLeaseRenewalDuration,
+            TimeToWaitBeforeTriggeringCircuitBreaker = options.TimeToWaitBeforeTriggeringCircuitBreaker
         };
 
         EnableEndpointFeature<AckDeadlineDelayedRetryFeature>();

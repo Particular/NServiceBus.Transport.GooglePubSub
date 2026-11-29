@@ -19,6 +19,7 @@ namespace Transport.GooglePubSub
         public long? PublishBatchMaxMessages { get; set; }
         public string? ResourceNamePrefix { get; set; }
         public string? ServiceEndpoint { get; set; }
+        public System.TimeSpan? TimeToWaitBeforeTriggeringCircuitBreaker { get; set; }
     }
     public sealed class PubSubEventTopology
     {
