@@ -36,7 +36,7 @@ Sending to a queue whose topic does not exist throws. Sending to a queue whose t
 
 Each concrete event type publishes to its own topic. The default topic ID is `events.{full type name}`. `Topology.PublishTo` and `Topology.SubscribeTo` override it. The publisher and every subscriber must map an event type to the same topic.
 
-`Topology.Publishes` declares that the endpoint publishes an event type, without changing its topic. With installers enabled, the installer creates the topic of each declared event type; see [What the installer creates](#what-the-installer-creates). `Publishes` throws for an interface or abstract type, because each concrete event type has its own topic. [Create the topics of declared published event types during installation](decisions/2026-11-26-declare-published-event-types.md) explains the design.
+`Topology.Publishes` declares that the endpoint publishes an event type, without changing its topic. With installers enabled, the installer creates the topic of each declared event type; see [What the installer creates](#what-the-installer-creates). `Publishes` throws for an interface or abstract type, because each concrete event type has its own topic. Endpoint startup validates the topic ID of each declared or mapped event type, with or without installers. [Create the topics of declared published event types during installation](decisions/2026-11-26-declare-published-event-types.md) explains the design.
 
 Each subscribing endpoint has one subscription on each event topic, with the ID `{receive address}-{topic ID}`. When that ID exceeds 255 characters, the transport uses `sub-` followed by 16 hexadecimal characters of a SHA-256 hash of the ID.
 

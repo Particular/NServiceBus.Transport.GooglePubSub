@@ -26,6 +26,8 @@ namespace Transport.GooglePubSub
         public PubSubEventTopology() { }
         public void PublishTo(System.Type eventType, string topicId) { }
         public void PublishTo<TEvent>(string topicId) { }
+        public void Publishes(System.Type eventType) { }
+        public void Publishes<TEvent>() { }
         public void SubscribeTo(System.Type eventType, string topicId) { }
         public void SubscribeTo<TEvent>(string topicId) { }
         public void SubscribeTo<TEvent, TConcrete>()

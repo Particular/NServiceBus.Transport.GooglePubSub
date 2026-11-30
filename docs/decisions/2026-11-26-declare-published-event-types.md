@@ -1,6 +1,6 @@
 # Create the topics of declared published event types during installation
 
-Proposed. Not implemented yet.
+Implemented in [#67](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/67).
 
 ## Context
 
@@ -23,7 +23,7 @@ The constraints:
 `PubSubEventTopology` gets two methods, `Publishes<TEvent>()` and `Publishes(Type)`. Each declares that the endpoint publishes an event type to the topic it would publish to anyway: the `PublishTo` mapping when there is one, and otherwise the default topic with `ResourceNamePrefix` applied.
 
 - When installers are enabled, `Initialize` creates the topic of each declared event type and of each `PublishTo` mapping. It reads each topic first and creates it only when Pub/Sub reports `NotFound`, using `PubSubInstaller.EnsureTopicExists` as the dispatcher and subscriber do.
-- The topology resolves the topic of a declared type in `Initialize`, after `ResourceNamePrefix` is known. A `PublishTo` mapping for the same type applies whether it is configured before or after `Publishes`. `Initialize` validates the topic IDs whether or not installers are enabled, so an invalid name fails at startup.
+- The topology resolves the topic of a declared type in `Initialize`, after `ResourceNamePrefix` is known. A `PublishTo` mapping for the same type applies whether it is configured before or after `Publishes`. `Initialize` validates the topic IDs of declared and mapped event types whether or not installers are enabled, so an invalid name fails at startup.
 - `Publishes` throws `ArgumentException` for an interface or abstract type, as `SubscribeTo` resolution does for an unmapped one. Pub/Sub topics are per concrete event type, and the default topic of an interface or abstract type has no subscribers unless one subscribes to it explicitly. The rule follows the open decision on publishing an unmapped interface or abstract type and changes with it.
 - With installers disabled, a declaration has no effect after validation. The dispatcher behaves as before.
 - The dispatcher still checks a topic before its first publish when installers are enabled, including a topic the installer created in the same process.

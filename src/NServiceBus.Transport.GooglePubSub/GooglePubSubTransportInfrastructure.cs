@@ -26,12 +26,17 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
 
     internal string[] SendingAddresses { get; }
 
+    internal IReadOnlyCollection<string> DeclaredEventTopics { get; }
+
     public GooglePubSubTransportInfrastructure(GooglePubSubTransportSettings settings, PubSubEventTopology topology, HostSettings hostSettings, ReceiveSettings[] receiverSettings, string[] sendingAddresses)
     {
         this.settings = settings;
         this.hostSettings = hostSettings;
 
         SendingAddresses = sendingAddresses.Select(address => ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, address)).ToArray();
+
+        // Resolved and validated with installers disabled too, so an invalid topic ID fails at startup.
+        DeclaredEventTopics = topology.GetDeclaredPublishTopics();
 
         var serviceProvider = hostSettings.SupportsDependencyInjection ? hostSettings.ServiceProvider : null;
         factory = new PubSubClientFactory(settings, serviceProvider);
@@ -91,7 +96,8 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
     }
 
     /// <summary>
-    /// Creates the topics and subscriptions this endpoint needs. Only runs when the host asked for
+    /// Creates the topics and subscriptions this endpoint needs, and the topics of declared and mapped
+    /// published event types. Only runs when the host asked for
     /// infrastructure to be set up (<c>EndpointConfiguration.EnableInstallers()</c>).
     /// </summary>
     public async Task InstallAsync(CancellationToken cancellationToken = default)
@@ -107,7 +113,9 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
         // A queue is a topic plus a subscription with the same ID. Pub/Sub discards messages
         // published to a topic without subscriptions, so a queue never gets only its topic.
         var addresses = receiveAddresses.Concat(ErrorQueueAddresses).Concat(SendingAddresses).Distinct(StringComparer.Ordinal);
-        await ProvisionQueues(addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken)), cancellationToken).ConfigureAwait(false);
+        var queues = addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken));
+        var eventTopics = DeclaredEventTopics.Select(topicId => PubSubInstaller.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken));
+        await ProvisionQueues(queues.Concat(eventTopics), cancellationToken).ConfigureAwait(false);
     }
 
     // await Task.WhenAll(tasks) only re-throws the first faulted task's exception. When several
