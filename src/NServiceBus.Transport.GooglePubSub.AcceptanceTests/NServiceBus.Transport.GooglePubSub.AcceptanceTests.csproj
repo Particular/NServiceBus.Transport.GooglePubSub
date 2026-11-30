@@ -15,7 +15,7 @@
     <PackageReference Include="NUnit.Analyzers" Version="4.15.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="6.3.1" />
     <!-- Hashes the running fixture's class name into its resource-name prefix segment. See docs/decisions/2026-11-30-ci-parallelism.md. -->
-    <PackageReference Include="System.IO.Hashing" Version="10.0.13" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.15" />
   </ItemGroup>
 
   <ItemGroup>
