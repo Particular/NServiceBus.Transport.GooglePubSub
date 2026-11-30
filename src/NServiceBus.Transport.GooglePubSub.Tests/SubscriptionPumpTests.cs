@@ -600,6 +600,48 @@ public class SubscriptionPumpTests
         });
     }
 
+    // Covers a subscription deleted again while the stream that proved its recreation is still open:
+    // RunStream does not return between the delivery and the later failure, so both happen inside one
+    // iteration's catch. The grace period must restart from this failure, not reuse the clock from
+    // before the recovery.
+    [Test]
+    public async Task EventSubscription_DeletedSubscriptionRecoveredThenDeletedAgainOnSameStream_RestartsGracePeriod()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var thirdStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId),
+            timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        // The 1-second mandatory backoff alone already exceeds the 50ms grace period, so a reset that
+        // only happened at an iteration boundary would already be too late by the time this opens.
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        // The subscription was recreated under the same ID, and this stream proves it - then it is
+        // deleted again while this same stream is still open.
+        await secondStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
+        await secondStream.ResponseRead(1).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => thirdStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(deletedSubscriptionIds, Is.Empty, "The recovery on the second stream should restart the grace period, not retire the pump against the clock from before it.");
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(criticalErrors, Is.Empty);
+    }
+
     // A genuine permission problem on an event subscription is not "someone unsubscribed" - still raises.
     [Test]
     public async Task EventSubscription_PermissionDenied_PersistsPastThreshold_RaisesCriticalError()

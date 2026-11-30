@@ -161,6 +161,16 @@ sealed partial class SubscriptionPump
             // See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
             catch (Exception ex) when (IsDeletedSubscriptionFailure(ex))
             {
+                // A response on this stream - even just a keepalive - proves the subscription was
+                // reachable after any earlier NotFound, so a later NotFound on this same stream starts
+                // the grace period over instead of carrying over a stale clock from before this
+                // recovery. RunStream does not return between the two, so the shared-tail reset below,
+                // which only fires between iterations, would otherwise never see the recovery.
+                if (health.ReceivedResponse)
+                {
+                    subscriptionNotFoundSince = null;
+                }
+
                 subscriptionNotFoundSince ??= timeProvider.GetUtcNow();
 
                 if (timeProvider.GetUtcNow() - subscriptionNotFoundSince >= subscriptionNotFoundGracePeriod)
