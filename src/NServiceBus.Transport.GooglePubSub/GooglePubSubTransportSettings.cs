@@ -13,4 +13,5 @@ sealed class GooglePubSubTransportSettings(GooglePubSubTransportOptions options,
     public string? ServiceEndpoint { get; } = options.ServiceEndpoint;
     public EmulatorDetection EmulatorDetection { get; } = options.EmulatorDetection;
     public TimeSpan? MaxAutoLeaseRenewalDuration { get; } = options.MaxAutoLeaseRenewalDuration;
+    public TimeSpan? TimeToWaitBeforeTriggeringCircuitBreaker { get; } = options.TimeToWaitBeforeTriggeringCircuitBreaker;
 }

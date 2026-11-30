@@ -146,4 +146,29 @@ public sealed class GooglePubSubTransportOptions
             field = value;
         }
     }
+
+    /// <summary>
+    /// How long a subscription's StreamingPull connection tolerates sustained trouble before the
+    /// transport takes the drastic action for that kind of subscription. <c>null</c> (the default)
+    /// uses two minutes. For the endpoint's queue, and for an event subscription failing for any
+    /// other reason than having been deleted, that action is raising a critical error, which by
+    /// default stops the endpoint. For an event subscription whose native subscription was deleted -
+    /// for example by another instance's <c>Unsubscribe</c> call - it is instead the grace period
+    /// before the pump stops itself and the receiver forgets it; see
+    /// docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">For time spans at or less than <see cref="TimeSpan.Zero"/>.</exception>
+    public TimeSpan? TimeToWaitBeforeTriggeringCircuitBreaker
+    {
+        get;
+        set
+        {
+            if (value is { } threshold)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(threshold, TimeSpan.Zero, nameof(TimeToWaitBeforeTriggeringCircuitBreaker));
+            }
+
+            field = value;
+        }
+    }
 }

@@ -105,6 +105,7 @@ public class GooglePubSubTransportTests
         options.PublishBatchMaxBytes = 1024;
         options.PublishBatchDelay = TimeSpan.FromSeconds(1);
         options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
+        options.TimeToWaitBeforeTriggeringCircuitBreaker = TimeSpan.FromMinutes(10);
 
         AssertConfiguredSettings(await transport.CreateSettings().ConfigureAwait(false));
     }
@@ -125,7 +126,8 @@ public class GooglePubSubTransportTests
             ["PublishBatchMaxMessages"] = "10",
             ["PublishBatchMaxBytes"] = "1024",
             ["PublishBatchDelay"] = "00:00:01",
-            ["MaxAutoLeaseRenewalDuration"] = "00:30:00"
+            ["MaxAutoLeaseRenewalDuration"] = "00:30:00",
+            ["TimeToWaitBeforeTriggeringCircuitBreaker"] = "00:05:00"
         }).Bind(options);
 
         Assert.That(options.ProjectId, Is.EqualTo("another-project"));
@@ -162,6 +164,7 @@ public class GooglePubSubTransportTests
         options.PublishBatchMaxBytes = 1024;
         options.PublishBatchDelay = TimeSpan.FromSeconds(1);
         options.MaxAutoLeaseRenewalDuration = TimeSpan.FromMinutes(30);
+        options.TimeToWaitBeforeTriggeringCircuitBreaker = TimeSpan.FromMinutes(10);
 
         var settings = await transport.CreateSettings().ConfigureAwait(false);
 
@@ -175,6 +178,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.PublishBatchMaxBytes, Is.EqualTo(524_288));
             Assert.That(settings.PublishBatchDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
             Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(1)));
+            Assert.That(settings.TimeToWaitBeforeTriggeringCircuitBreaker, Is.EqualTo(TimeSpan.FromMinutes(5)));
         });
     }
 
@@ -220,6 +224,20 @@ public class GooglePubSubTransportTests
         var options = new GooglePubSubTransportOptions { MaxAutoLeaseRenewalDuration = TimeSpan.FromHours(12) };
 
         Assert.That(options.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(12)));
+    }
+
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void TimeToWaitBeforeTriggeringCircuitBreaker_NotPositive_Throws(int seconds) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GooglePubSubTransportOptions { TimeToWaitBeforeTriggeringCircuitBreaker = TimeSpan.FromSeconds(seconds) });
+
+    [Test]
+    public void TimeToWaitBeforeTriggeringCircuitBreaker_Positive_IsAllowed()
+    {
+        var options = new GooglePubSubTransportOptions { TimeToWaitBeforeTriggeringCircuitBreaker = TimeSpan.FromMilliseconds(1) };
+
+        Assert.That(options.TimeToWaitBeforeTriggeringCircuitBreaker, Is.EqualTo(TimeSpan.FromMilliseconds(1)));
     }
 
     [TestCase(0L)]
@@ -287,6 +305,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.PublishBatchMaxBytes, Is.Null);
             Assert.That(settings.PublishBatchDelay, Is.Null);
             Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.Null);
+            Assert.That(settings.TimeToWaitBeforeTriggeringCircuitBreaker, Is.Null);
         });
 
     static void AssertConfiguredSettings(GooglePubSubTransportSettings settings) =>
@@ -300,6 +319,7 @@ public class GooglePubSubTransportTests
             Assert.That(settings.PublishBatchMaxBytes, Is.EqualTo(524_288));
             Assert.That(settings.PublishBatchDelay, Is.EqualTo(TimeSpan.FromMilliseconds(25)));
             Assert.That(settings.MaxAutoLeaseRenewalDuration, Is.EqualTo(TimeSpan.FromHours(1)));
+            Assert.That(settings.TimeToWaitBeforeTriggeringCircuitBreaker, Is.EqualTo(TimeSpan.FromMinutes(5)));
         });
 
     static IConfiguration ConfiguredValues() => BuildConfig(new Dictionary<string, string?>
@@ -311,7 +331,8 @@ public class GooglePubSubTransportTests
         ["PublishBatchMaxMessages"] = "50",
         ["PublishBatchMaxBytes"] = "524288",
         ["PublishBatchDelay"] = "00:00:00.025",
-        ["MaxAutoLeaseRenewalDuration"] = "01:00:00"
+        ["MaxAutoLeaseRenewalDuration"] = "01:00:00",
+        ["TimeToWaitBeforeTriggeringCircuitBreaker"] = "00:05:00"
     });
 
     static IConfiguration BuildConfig(Dictionary<string, string?> values) =>

@@ -492,6 +492,188 @@ public class SubscriptionPumpTests
         });
     }
 
+    // A deleted main-queue subscription has no benign explanation - still raises, unchanged.
+    [Test]
+    public async Task MainQueue_DeletedSubscription_PersistsPastThreshold_RaisesCriticalError()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(criticalErrors, Has.Count.EqualTo(1));
+    }
+
+    // A deleted event subscription is expected whenever something deliberately deletes it - another
+    // instance calling Unsubscribe, a direct deletion of the native subscription, or infrastructure-as-
+    // code replacing it under the same ID - while this instance still runs. The pump retries for the
+    // grace period in case it comes back, then retires itself instead of retrying forever or raising a
+    // critical error. See docs/decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md.
+    [Test]
+    public async Task EventSubscription_DeletedSubscription_PersistsPastGracePeriod_StopsPumpWithoutRaisingCriticalError()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId),
+            timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        // The grace period (50ms) is shorter than the mandatory 1-second backoff before the next
+        // attempt, so advancing past that backoff already exceeds it.
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(deletedSubscriptionIds, Is.Empty, "The first NotFound should only start the grace period, not retire the pump.");
+
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await WaitUntil(() => !deletedSubscriptionIds.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(SpinWait.SpinUntil(() => PullLoop(pump)!.IsCompleted, TimeSpan.FromSeconds(5)), Is.True,
+            "The pull loop should end on its own instead of retrying a subscription that still appears gone after the grace period.");
+
+        // Stop must still complete cleanly on a pump that already retired its own pull loop.
+        await pump.Stop().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deletedSubscriptionIds, Has.Count.EqualTo(1));
+            Assert.That(deletedSubscriptionIds.Single(), Is.EqualTo(TestSubscription.SubscriptionId));
+            Assert.That(criticalErrors, Is.Empty);
+            Assert.That(client.StreamsRemaining, Is.EqualTo(0), "The pump should not open another stream after retiring.");
+        });
+    }
+
+    // Covers infrastructure-as-code replacing a subscription under the same ID while instances keep
+    // running: the pump must pick it back up instead of having already retired.
+    [Test]
+    public async Task EventSubscription_DeletedSubscriptionRecreatedWithinGracePeriod_KeepsPumping()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId),
+            timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        // The subscription was recreated under the same ID - the next attempt succeeds.
+        await secondStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
+        await secondStream.ResponseRead(1).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deletedSubscriptionIds, Is.Empty, "A delivery means the subscription came back; the pump must not retire.");
+            Assert.That(criticalErrors, Is.Empty);
+        });
+    }
+
+    // Covers a subscription deleted again while the stream that proved its recreation is still open:
+    // RunStream does not return between the delivery and the later failure, so both happen inside one
+    // iteration's catch. The grace period must restart from this failure, not reuse the clock from
+    // before the recovery.
+    [Test]
+    public async Task EventSubscription_DeletedSubscriptionRecoveredThenDeletedAgainOnSameStream_RestartsGracePeriod()
+    {
+        var time = new FakeTimeProvider();
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var thirdStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId),
+            timeProvider: time);
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        // The 1-second mandatory backoff alone already exceeds the 50ms grace period, so a reset that
+        // only happened at an iteration boundary would already be too late by the time this opens.
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => secondStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        // The subscription was recreated under the same ID, and this stream proves it - then it is
+        // deleted again while this same stream is still open.
+        await secondStream.Responses.Writer.WriteAsync(new StreamingPullResponse()).ConfigureAwait(false);
+        await secondStream.ResponseRead(1).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.NotFound, "simulated")));
+
+        await AdvanceUntil(time, TimeSpan.FromMilliseconds(100), () => thirdStream.Requests.Reader.Count > 0, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        Assert.That(deletedSubscriptionIds, Is.Empty, "The recovery on the second stream should restart the grace period, not retire the pump against the clock from before it.");
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(criticalErrors, Is.Empty);
+    }
+
+    // A genuine permission problem on an event subscription is not "someone unsubscribed" - still raises.
+    [Test]
+    public async Task EventSubscription_PermissionDenied_PersistsPastThreshold_RaisesCriticalError()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var firstStream = client.EnqueueStream();
+        var secondStream = client.EnqueueStream();
+        var criticalErrors = new ConcurrentQueue<(string Message, Exception Exception)>();
+        var deletedSubscriptionIds = new ConcurrentQueue<string>();
+        var pump = CreatePump(client, maxConcurrency: 1,
+            criticalErrorAction: (message, ex, _) => criticalErrors.Enqueue((message, ex)),
+            criticalErrorThreshold: TimeSpan.FromMilliseconds(50),
+            subscriptionDeleted: (subscriptionId, _) => deletedSubscriptionIds.Enqueue(subscriptionId));
+
+        pump.Start();
+        await firstStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        firstStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.PermissionDenied, "simulated")));
+
+        await secondStream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        secondStream.Responses.Writer.TryComplete(new RpcException(new Status(StatusCode.PermissionDenied, "simulated")));
+
+        await WaitUntil(() => !criticalErrors.IsEmpty, TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(criticalErrors, Has.Count.EqualTo(1));
+            Assert.That(deletedSubscriptionIds, Is.Empty);
+        });
+    }
+
     [Test]
     public async Task Stop_NacksMessageWaitingForSlotWithoutWaitingForInFlightHandler()
     {
@@ -650,6 +832,9 @@ public class SubscriptionPumpTests
     static CancellationTokenSource PullCancellation(SubscriptionPump pump) =>
         (CancellationTokenSource)typeof(SubscriptionPump).GetField("pullCancellation", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump)!;
 
+    static Task? PullLoop(SubscriptionPump pump) =>
+        (Task?)typeof(SubscriptionPump).GetField("pullLoop", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pump);
+
     static async Task WaitUntil(Func<bool> condition, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -683,13 +868,14 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, TimeProvider? timeProvider = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
             criticalErrorThreshold: criticalErrorThreshold,
             keepAliveInterval: keepAliveInterval,
+            subscriptionDeleted: subscriptionDeleted,
             timeProvider: timeProvider);
 
     sealed class FakeStream
@@ -803,6 +989,8 @@ public class SubscriptionPumpTests
     sealed class FakeSubscriberServiceApiClient : SubscriberServiceApiClient
     {
         readonly ConcurrentQueue<FakeStream> streamsToReturn = new();
+
+        public int StreamsRemaining => streamsToReturn.Count;
 
         public ConcurrentBag<IReadOnlyList<string>> Acknowledged { get; } = [];
         public ConcurrentBag<string> FailedAcknowledgements { get; } = [];
