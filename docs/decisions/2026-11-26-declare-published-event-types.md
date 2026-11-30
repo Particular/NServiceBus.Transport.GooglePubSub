@@ -39,7 +39,7 @@ A publisher calls `Publishes` for each event type it publishes when it creates t
 - Each declared or mapped topic costs one or two administration calls at installation, and one more `GetTopic` at the first publish in the same process. This is accepted; the dispatcher's check stays simple, and [Share one service endpoint between publisher and subscriber clients](2026-10-15-shared-service-endpoint.md) has latency measurements for administration calls.
 - Declaring is optional. Endpoints that publish without declaring keep the behavior in [Create a missing event topic before the first publish to it](2026-11-20-publisher-creates-missing-event-topics.md), so a publisher without installers still depends on deployment for every event topic.
 - A publisher that starts publishing a new event type after its setup step ran has no topic for it until setup runs again. This is accepted, because the same holds for queues the setup step creates.
-- Creating a topic before any subscriber exists does not deliver events published before the first subscription. Pub/Sub discards them either way.
+- Creating a topic before any subscriber exists does not deliver events published before the first subscription. The installer creates topics without topic message retention, so Pub/Sub discards those events. A topic that deployment creates with retention keeps them, but a subscription receives them only after a seek to an earlier time, which the transport does not do; see [Topology](../topology.md).
 
 ## Alternative approaches
 
