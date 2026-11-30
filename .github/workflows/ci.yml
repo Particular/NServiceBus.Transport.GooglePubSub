@@ -59,6 +59,7 @@ jobs:
       - name: Wait for Google Cloud authentication
         wait: auth
       - name: 'Set up Cloud SDK'
+        id: gcloud
         uses: 'google-github-actions/setup-gcloud@v3'
       - name: Upload packages
         if: matrix.name == 'Windows'
@@ -77,5 +78,5 @@ jobs:
         with:
           max-parallel: 3
       - name: Clean up Pub/Sub resources
-        if: always() && steps.auth.outcome == 'success'
+        if: always() && steps.gcloud.outcome == 'success'
         run: ./scripts/Remove-PubSubResources.ps1 -Project $env:GOOGLE_CLOUD_PROJECT -Prefix $env:PUBSUB_TEST_PREFIX
