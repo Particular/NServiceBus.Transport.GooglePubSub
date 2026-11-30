@@ -33,7 +33,7 @@ public class When_subscription_has_dead_letter_topic : NServiceBusAcceptanceTest
     public async Task Should_move_failing_message_to_error_queue_before_pub_sub_forwards_it(CancellationToken cancellationToken = default)
     {
         var projectId = ConfigureEndpointGooglePubSubTransport.ProjectId;
-        var prefix = ConfigureEndpointGooglePubSubTransport.ResourceNamePrefix;
+        var prefix = ConfigureEndpointGooglePubSubTransport.FixturePrefix();
         var inputId = prefix + Conventions.EndpointNamingConvention(typeof(Receiver));
         var errorQueueId = prefix + Conventions.EndpointNamingConvention(typeof(ErrorSpy));
         var deadLetterId = inputId + "-dead-letter";

@@ -35,24 +35,32 @@ jobs:
           SECRETS_AVAILABLE: ${{ secrets.SECRETS_AVAILABLE }}
         run: |
           exit $(If ($env:SECRETS_AVAILABLE -eq 'true') { 0 } Else { 1 })
+      # actions/checkout cleans the workspace before checking out, which would remove the credentials
+      # file auth writes there - so checkout must finish before auth starts, not run alongside it.
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+      # Backgrounded so it overlaps with Setup .NET SDK/Build below, which need no GCP credentials.
+      # See docs/decisions/2026-11-30-ci-parallelism.md.
       - name: Authenticate to Google Cloud
         id: auth
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-      - name: 'Set up Cloud SDK'
-        uses: 'google-github-actions/setup-gcloud@v3'
+        background: true
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
       - name: Build
         run: dotnet build src --configuration Release
+      - name: Wait for Google Cloud authentication
+        wait: auth
+      - name: 'Set up Cloud SDK'
+        id: gcloud
+        uses: 'google-github-actions/setup-gcloud@v3'
       - name: Upload packages
         if: matrix.name == 'Windows'
         uses: actions/upload-artifact@v7.0.2
@@ -60,8 +68,15 @@ jobs:
           name: NuGet packages
           path: nugets/
           retention-days: 7
+      # 3 test assemblies: Tests touches no shared infrastructure, and TransportTests/AcceptanceTests
+      # each key their native resource names off their own prefix, so none contend for the same
+      # names. More concurrent assemblies, on top of AcceptanceTests' own fixture-level parallelism,
+      # means more topics/subscriptions created at once - watch for Pub/Sub admin-operation throttling
+      # (quota is 100 ops/s per project) if this grows further. See docs/decisions/2026-11-30-ci-parallelism.md.
       - name: Run tests
         uses: Particular/run-tests-action@v1.9.0
+        with:
+          max-parallel: 3
       - name: Clean up Pub/Sub resources
-        if: always() && steps.auth.outcome == 'success'
+        if: always() && steps.gcloud.outcome == 'success'
         run: ./scripts/Remove-PubSubResources.ps1 -Project $env:GOOGLE_CLOUD_PROJECT -Prefix $env:PUBSUB_TEST_PREFIX
