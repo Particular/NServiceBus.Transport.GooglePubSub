@@ -22,7 +22,7 @@ The constraints:
 
 Publishing an interface or abstract event type throws an `InvalidOperationException` unless `PublishTo` maps it or `Publishes` declares it.
 
-- The dispatcher checks this before any Pub/Sub call, through `PubSubEventTopology.GetTopicToPublishTo`. The check is not in `GetPublishTopic`, because subscribers resolve `SubscribeTo<TEvent, TConcrete>()` through it, and `SubscribeTo<IMyEvent, IMyEvent>()` must keep working.
+- The dispatcher checks every publish in a batch through `PubSubEventTopology.GetTopicToPublishTo` before it dispatches any operation in the batch. A rejected publish fails on each retry, and checking first keeps those retries from sending the other operations again. The check is not in `GetPublishTopic`, because subscribers resolve `SubscribeTo<TEvent, TConcrete>()` through it, and `SubscribeTo<IMyEvent, IMyEvent>()` must keep working.
 - A declared interface or abstract type publishes to its default topic, with `ResourceNamePrefix` applied. A subscriber receives it with `SubscribeTo<TEvent, TEvent>()`.
 - The exception names the type, its default topic, and both ways to opt in.
 - The check applies whether or not installers are enabled.
@@ -30,7 +30,7 @@ Publishing an interface or abstract event type throws an `InvalidOperationExcept
 
 ## Consequences
 
-- An unmapped interface or abstract type fails at its first publish instead of being discarded. Inside a handler, the failed publish makes core retry the incoming message and then move it to the error queue, so it can be retried after the declaration is added. A publish through `IMessageSession` throws to the caller.
+- An unmapped interface or abstract type fails at its first publish instead of being discarded. Inside a handler, the failed publish stops the whole batch and makes core retry the incoming message and then move it to the error queue, so it can be retried after the declaration is added. A publish through `IMessageSession` throws to the caller.
 - The check cannot run at startup, because core gives the transport no list of the event types an endpoint publishes. The first publish of each type finds a missing declaration, in a test or in production. This is accepted, because the exception names the fix.
 - A user who publishes interfaces adds one line for each interface event. A user coming from the Azure Service Bus transport gets this exception for code that works there.
 - A declaration opts in to a topic that receives events only when a subscriber maps it. An event published while no subscriber exists is still discarded, as for a concrete type; see [Create a missing event topic before the first publish to it](2026-11-20-publisher-creates-missing-event-topics.md). This decision removes only the loss that the publisher did not choose.
