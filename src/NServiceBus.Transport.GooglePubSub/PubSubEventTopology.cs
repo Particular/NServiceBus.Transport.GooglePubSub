@@ -35,6 +35,8 @@ public sealed class PubSubEventTopology
     // makes has already run.
     readonly ConcurrentDictionary<Type, HashSet<Type>> subscribeViaConcreteType = new();
 
+    readonly ConcurrentDictionary<Type, byte> publishedEventTypes = new();
+
     /// <summary>
     /// Creates a new topology with no explicit mappings - every event type uses its default topic
     /// until <see cref="PublishTo{TEvent}"/>/<see cref="SubscribeTo{TEvent}"/> says otherwise.
@@ -63,6 +65,34 @@ public sealed class PubSubEventTopology
         ArgumentException.ThrowIfNullOrWhiteSpace(topicId);
 
         publishTopics[eventType] = topicId;
+    }
+
+    /// <summary>
+    /// Declares that this endpoint publishes <typeparamref name="TEvent"/>, so that installers create its topic.
+    /// The topic is the one <see cref="PublishTo{TEvent}"/> maps it to, or otherwise its default topic.
+    /// </summary>
+    /// <exception cref="ArgumentException"><typeparamref name="TEvent"/> is an interface or abstract class.</exception>
+    public void Publishes<TEvent>() => Publishes(typeof(TEvent));
+
+    /// <summary>
+    /// Declares that this endpoint publishes <paramref name="eventType"/>, so that installers create its topic.
+    /// The topic is the one <see cref="PublishTo(Type, string)"/> maps it to, or otherwise its default topic.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="eventType"/> is an interface or abstract class.</exception>
+    public void Publishes(Type eventType)
+    {
+        ArgumentNullException.ThrowIfNull(eventType);
+
+        // See docs/decisions/2026-11-26-declare-published-event-types.md.
+        if (eventType.IsInterface || eventType.IsAbstract)
+        {
+            throw new ArgumentException(
+                $"'{eventType.FullName}' is an interface or abstract class. Native Pub/Sub topics are per concrete event type, " +
+                "so declare each concrete event type this endpoint publishes.",
+                nameof(eventType));
+        }
+
+        publishedEventTypes.TryAdd(eventType, 0);
     }
 
     /// <summary>
@@ -95,6 +125,24 @@ public sealed class PubSubEventTopology
 
     internal string GetPublishTopic(Type eventType) =>
         publishTopics.TryGetValue(eventType, out var topic) ? topic : DefaultTopic(eventType);
+
+    /// <summary>
+    /// The validated topics of the event types declared with <see cref="Publishes(Type)"/> or mapped with
+    /// <see cref="PublishTo(Type, string)"/>. Resolved on each call, so the order of those calls does not matter.
+    /// </summary>
+    internal IReadOnlyCollection<string> GetDeclaredPublishTopics()
+    {
+        HashSet<string> topics = new(StringComparer.Ordinal);
+        topics.UnionWith(publishedEventTypes.Keys.Select(GetPublishTopic));
+        topics.UnionWith(publishTopics.Values);
+
+        foreach (var topic in topics)
+        {
+            PubSubResourceName.Validate(topic);
+        }
+
+        return topics;
+    }
 
     /// <summary>
     /// The topic(s) to subscribe to for a requested event type - usually just its own default or

@@ -26,6 +26,10 @@ public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportI
         }
 
         // Opts in to PUBSUB_EMULATOR_HOST, since a local/CI run may point these tests at the emulator.
+        // ResourceNamePrefix is deliberately left unset: ToTransportAddress always prepends it with no
+        // guard against the address already carrying it, unlike ResourceNamePrefixer.Apply, and
+        // GetInputQueueName/GetErrorQueueName already prepend Prefix themselves - setting it here
+        // double-prefixes every receive address ToTransportAddress builds and breaks every self-send.
         var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, EmulatorDetection = EmulatorDetection.EmulatorOrProduction });
 
         return transport;

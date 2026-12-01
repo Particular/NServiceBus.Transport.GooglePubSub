@@ -36,6 +36,8 @@ Sending to a queue whose topic does not exist throws. Sending to a queue whose t
 
 Each concrete event type publishes to its own topic. The default topic ID is `events.{full type name}`. `Topology.PublishTo` and `Topology.SubscribeTo` override it. The publisher and every subscriber must map an event type to the same topic.
 
+`Topology.Publishes` declares that the endpoint publishes an event type, without changing its topic. With installers enabled, the installer creates the topic of each declared event type; see [What the installer creates](#what-the-installer-creates). `Publishes` throws for an interface or abstract type, because each concrete event type has its own topic. Endpoint startup validates the topic ID of each declared or mapped event type, with or without installers. [Create the topics of declared published event types during installation](decisions/2026-11-26-declare-published-event-types.md) explains the design.
+
 Each subscribing endpoint has one subscription on each event topic, with the ID `{receive address}-{topic ID}`. When that ID exceeds 255 characters, the transport uses `sub-` followed by 16 hexadecimal characters of a SHA-256 hash of the ID.
 
 With installers enabled, the dispatcher creates a missing event topic itself, once per topic, before the first publish to it. It reads the topic first and creates it only when Pub/Sub reports that it does not exist; see [Create a missing event topic before the first publish to it](decisions/2026-11-20-publisher-creates-missing-event-topics.md). A later publish to the same topic does not check again, even if something deletes it while the endpoint runs. When a publish still finds the topic missing, it throws.
@@ -67,6 +69,8 @@ When installers are enabled, the transport creates a topic and a subscription fo
 - each queue core registers for sending, such as the audit queue
 
 Creating a subscription for a sending queue means a message sent before that queue's real owner ever starts is retained rather than discarded; if the owner is renamed, retired, or never deployed, the subscription keeps accumulating unread messages until they age out at the message retention duration.
+
+The installer also creates the topic of each event type declared with `Topology.Publishes` and of each `PublishTo` mapping. It reads each topic first and creates it only when Pub/Sub reports that it does not exist. Endpoints that run only their installers therefore create the topics of the events they publish, as long as they declare or map them. Other event topics are created at the first publish or when subscribing.
 
 Subscribing to an event also creates the event topic when installers are enabled. It creates the endpoint's subscription on the topic whether or not installers are enabled; see [Events](#events).
 
@@ -150,7 +154,7 @@ Subscribing and receiving need these permissions, whether or not installers are 
 - `pubsub.subscriptions.consume` on each subscription the endpoint receives from
 - `pubsub.subscriptions.create` on the project and `pubsub.topics.attachSubscription` on the event topic, to create an event subscription that does not exist
 
-With installers enabled, publishing and subscribing also need `pubsub.topics.get` on each event topic. They need `pubsub.topics.create` on the project only for an event topic that does not exist yet, because the transport reads the topic first and creates it only when Pub/Sub reports that it does not exist.
+With installers enabled, installing, publishing, and subscribing also need `pubsub.topics.get` on each event topic that the endpoint declares, maps, publishes, or subscribes to. They need `pubsub.topics.create` on the project only for an event topic that does not exist yet, because the transport reads the topic first and creates it only when Pub/Sub reports that it does not exist.
 
 The Pub/Sub Subscriber role (`roles/pubsub.subscriber`) grants `consume` and `attachSubscription`. The Pub/Sub Viewer role (`roles/pubsub.viewer`) grants `get` and `list`. Of the predefined Pub/Sub roles, only Pub/Sub Editor and Pub/Sub Admin grant `pubsub.subscriptions.create`. See [Pub/Sub roles and permissions](https://cloud.google.com/iam/docs/roles-permissions/pubsub) and [Pub/Sub access control](https://cloud.google.com/pubsub/docs/access-control).
 

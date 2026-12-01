@@ -18,11 +18,12 @@ public abstract class GooglePubSubTransportTest : NServiceBusTransportTest
     public void MapEventTopic() =>
         CustomizeTransportDefinition = transportDefinition =>
         {
-            var topicId = $"{InputQueueName}-event";
             var topology = ((GooglePubSubTransport)transportDefinition).Topology;
-            topology.PublishTo<TestEvent>(topicId);
-            topology.SubscribeTo<TestEvent>(topicId);
+            topology.PublishTo<TestEvent>(EventTopicId);
+            topology.SubscribeTo<TestEvent>(EventTopicId);
         };
+
+    protected string EventTopicId => $"{InputQueueName}-event";
 
     protected Task SubscribeToEvent(CancellationToken cancellationToken = default) =>
         receiver.Subscriptions.SubscribeAll([new MessageMetadata(typeof(TestEvent))], new ContextBag(), cancellationToken);
@@ -39,5 +40,5 @@ public abstract class GooglePubSubTransportTest : NServiceBusTransportTest
     const string KindHeader = "TransportTest.Kind";
     const string EventKind = "event";
 
-    sealed class TestEvent : IEvent;
+    protected sealed class TestEvent : IEvent;
 }

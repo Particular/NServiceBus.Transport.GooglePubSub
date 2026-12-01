@@ -6,9 +6,9 @@ Implemented in [#58](https://github.com/Particular/NServiceBus.Transport.GoogleP
 
 Core's [infrastructure setup contract](https://github.com/Particular/NServiceBus/blob/master/docs/infrastructure-setup.md#event-topics) gives a transport no list of the event types an endpoint publishes. The publisher owns an event topic, but a subscriber usually creates it, because core passes event types to `SubscribeAll` and not to `Initialize`. Without a `PublishTo` mapping, a publisher learns an event type only when its dispatcher receives a `MulticastTransportOperation`, so it can publish before any subscriber has created the topic.
 
-Installers do not create event topics; see [What the installer creates](../topology.md#what-the-installer-creates). A subscriber with installers enabled creates the topic when it subscribes. Until then, every publish fails with `NotFound`. A subscriber with installers disabled cannot create the topic, so its `SubscribeAll` throws until something else does; see [Events](../topology.md#events).
+Installers create only the topics of event types that the endpoint declares with `Publishes` or maps with `PublishTo`; see [Create the topics of declared published event types during installation](2026-11-26-declare-published-event-types.md). A subscriber with installers enabled creates the topic when it subscribes. Until then, every publish fails with `NotFound`. A subscriber with installers disabled cannot create the topic, so its `SubscribeAll` throws until something else does; see [Events](../topology.md#events).
 
-Creating the topic does not deliver events published before a subscription exists. Pub/Sub discards a message published to a topic without subscriptions.
+Creating the topic does not deliver events published before a subscription exists. The transport creates topics without topic message retention, so Pub/Sub discards a message published to such a topic while it has no subscriptions; see [Topology](../topology.md).
 
 ## Decision
 
@@ -24,7 +24,7 @@ With installers enabled, the dispatcher makes sure each event topic exists befor
 ## Consequences
 
 - After the first publish of an event type, a subscriber can subscribe without permission to create topics.
-- Events published before the first subscription still reach no one. This is accepted, because Pub/Sub discards them whichever side creates the topic.
+- Events published before the first subscription still reach no one. This is accepted, because publisher and subscriber both create the topic without topic message retention, so Pub/Sub discards them whichever side creates it.
 - Publishing with installers enabled needs `pubsub.topics.get` on each event topic, and `pubsub.topics.create` for a topic that is missing; see [Provisioning without installers](../topology.md#provisioning-without-installers). A failed check fails the publish. An identity without these permissions needs installers disabled.
 - The first publish to each topic in each process waits for one or two administration calls. Many event types published for the first time at once cause one check each. This one-time cost is accepted; [Share one service endpoint between publisher and subscriber clients](2026-10-15-shared-service-endpoint.md) has latency measurements for administration calls.
 - With installers disabled, deployment must create the topic of every event the endpoint publishes, including events without subscribers. This includes a publisher without installers that starts before a subscriber with installers has created the topic.

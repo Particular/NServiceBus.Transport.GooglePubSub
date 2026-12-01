@@ -76,6 +76,28 @@ public class GooglePubSubTransportInfrastructureTests
     }
 
     [Test]
+    public async Task DeclaredEventTopics_WithPrefix_ResolvesAfterPrefixIsKnown()
+    {
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project", ResourceNamePrefix = "dev-" });
+        transport.Topology.Publishes<SomeEvent>();
+        var hostSettings = new HostSettings("endpoint", string.Empty, new StartupDiagnosticEntries(), (_, _, _) => { }, false);
+
+        var infrastructure = (GooglePubSubTransportInfrastructure)await transport.Initialize(hostSettings, [], []).ConfigureAwait(false);
+
+        Assert.That(infrastructure.DeclaredEventTopics, Is.EquivalentTo(new[] { $"dev-events.{typeof(SomeEvent).FullName}" }));
+    }
+
+    [Test]
+    public void Initialize_InvalidMappedTopicWithInstallersDisabled_Throws()
+    {
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = "project" });
+        transport.Topology.PublishTo<SomeEvent>("goog-topic");
+        var hostSettings = new HostSettings("endpoint", string.Empty, new StartupDiagnosticEntries(), (_, _, _) => { }, false);
+
+        Assert.That(async () => await transport.Initialize(hostSettings, [], []).ConfigureAwait(false), Throws.ArgumentException);
+    }
+
+    [Test]
     public async Task Constructor_EmulatorHostSetAndNotProductionOnly_LogsWarning()
     {
         var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
@@ -166,4 +188,6 @@ public class GooglePubSubTransportInfrastructureTests
 
         return new GooglePubSubTransportInfrastructure(settings, new PubSubEventTopology(), hostSettings, receiverSettings ?? [], sendingAddresses ?? []);
     }
+
+    sealed class SomeEvent : IEvent;
 }
