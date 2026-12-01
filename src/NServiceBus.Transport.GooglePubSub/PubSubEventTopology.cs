@@ -136,8 +136,8 @@ public sealed class PubSubEventTopology
                 $"Cannot publish '{eventType.FullName}' because it is an interface or abstract class without a topic mapping. " +
                 "Native Pub/Sub topics are per concrete event type, so only a subscriber that maps this type explicitly would receive it, " +
                 "and Pub/Sub discards an event published to a topic without subscriptions. " +
-                $"Call Topology.Publishes<{eventType.Name}>() to publish it to its default topic '{DefaultTopic(eventType)}', " +
-                $"or Topology.PublishTo<{eventType.Name}>(topicId) to publish it to a topic you choose.");
+                $"Call Topology.Publishes<{NameInCode(eventType)}>() to publish it to its default topic '{DefaultTopic(eventType)}', " +
+                $"or Topology.PublishTo<{NameInCode(eventType)}>(topicId) to publish it to a topic you choose.");
         }
 
         return DefaultTopic(eventType);
@@ -178,7 +178,7 @@ public sealed class PubSubEventTopology
                 throw new InvalidOperationException(
                     $"'{eventType.FullName}' is an interface or abstract class with no explicit topic mapping. " +
                     "Native Pub/Sub topics are per concrete event type, so there is no single topic a base/interface " +
-                    $"type is published to. Register one with Topology.SubscribeTo<{eventType.Name}, YourConcreteEventType>() " +
+                    $"type is published to. Register one with Topology.SubscribeTo<{NameInCode(eventType)}, YourConcreteEventType>() " +
                     "for each concrete implementation this endpoint should receive.");
             }
 
@@ -190,6 +190,9 @@ public sealed class PubSubEventTopology
         HashSet<string> topics = [.. explicitTopics ?? [], .. (concreteTypes ?? []).Select(GetPublishTopic)];
         return topics;
     }
+
+    static string NameInCode(Type type) =>
+        type.DeclaringType is { } declaringType ? $"{NameInCode(declaringType)}.{type.Name}" : type.Name;
 
     string DefaultTopic(Type eventType)
     {
