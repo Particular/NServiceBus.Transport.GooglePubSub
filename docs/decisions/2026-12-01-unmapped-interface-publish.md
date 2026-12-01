@@ -1,5 +1,7 @@
 # Require a mapping or declaration to publish an interface or abstract event type
 
+Implemented in [#75](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/75).
+
 ## Context
 
 Each concrete event type publishes to its own topic. Pub/Sub has no inheritance between topics, and it discards a message published to a topic without subscriptions; see [Topology](../topology.md#events).
