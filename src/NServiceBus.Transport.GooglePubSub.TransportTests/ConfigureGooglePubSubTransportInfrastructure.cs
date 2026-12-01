@@ -26,7 +26,10 @@ public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportI
         }
 
         // Opts in to PUBSUB_EMULATOR_HOST, since a local/CI run may point these tests at the emulator.
-        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, EmulatorDetection = EmulatorDetection.EmulatorOrProduction });
+        // ResourceNamePrefix keeps a declared event's default topic (events.{full type name}, the
+        // same for every test) apart from other runs/jobs sharing the project - every queue address
+        // already carries Prefix itself, and ResourceNamePrefixer.Apply is a no-op when it already does.
+        var transport = new GooglePubSubTransport(new GooglePubSubTransportOptions { ProjectId = ProjectId, ResourceNamePrefix = Prefix, EmulatorDetection = EmulatorDetection.EmulatorOrProduction });
 
         return transport;
     }

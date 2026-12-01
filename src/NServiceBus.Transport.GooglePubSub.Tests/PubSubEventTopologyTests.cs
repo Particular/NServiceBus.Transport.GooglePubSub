@@ -110,6 +110,16 @@ public class PubSubEventTopologyTests
     }
 
     [Test]
+    public void GetDeclaredPublishTopics_MappedBeforeDeclaring_ReturnsOnlyMappedTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.PublishTo<SomeEvent>("explicit-topic");
+        topology.Publishes<SomeEvent>();
+
+        Assert.That(topology.GetDeclaredPublishTopics(), Is.EquivalentTo(new[] { "explicit-topic" }));
+    }
+
+    [Test]
     public void GetDeclaredPublishTopics_MappedTypes_ReturnsMappedTopicsWithoutDeclaration()
     {
         var topology = new PubSubEventTopology();
