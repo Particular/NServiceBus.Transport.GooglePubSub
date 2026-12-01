@@ -1,5 +1,6 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
+using System;
 using global::Transport.GooglePubSub;
 using NUnit.Framework;
 
@@ -65,20 +66,61 @@ public class PubSubEventTopologyTests
         Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"dev-events.{typeof(SomeEvent).FullName}" }));
     }
 
-    [Test]
-    public void Publishes_InterfaceType_Throws()
+    [TestCase(typeof(IBaseEvent))]
+    [TestCase(typeof(AbstractEvent))]
+    public void GetTopicToPublishTo_UnmappedInterfaceOrAbstractType_ThrowsNamingTypeAndFixes(Type eventType)
     {
         var topology = new PubSubEventTopology();
 
-        Assert.That(() => topology.Publishes<IBaseEvent>(), Throws.ArgumentException);
+        var exception = Assert.Throws<InvalidOperationException>(() => topology.GetTopicToPublishTo(eventType));
+
+        Assert.That(exception!.Message, Does.Contain(eventType.FullName).And.Contain($"Topology.Publishes<{eventType.Name}>()").And.Contain($"Topology.PublishTo<{eventType.Name}>(topicId)"));
+    }
+
+    [TestCase(typeof(IBaseEvent))]
+    [TestCase(typeof(AbstractEvent))]
+    public void GetTopicToPublishTo_DeclaredInterfaceOrAbstractType_WithPrefix_ReturnsPrefixedDefaultTopic(Type eventType)
+    {
+        var topology = new PubSubEventTopology();
+        topology.Publishes(eventType);
+        topology.ResourceNamePrefix = "dev-";
+
+        Assert.That(topology.GetTopicToPublishTo(eventType), Is.EqualTo($"dev-events.{eventType.FullName}"));
     }
 
     [Test]
-    public void Publishes_AbstractType_Throws()
+    public void GetTopicToPublishTo_MappedInterface_ReturnsMappedTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.PublishTo<IBaseEvent>("explicit-topic");
+
+        Assert.That(topology.GetTopicToPublishTo(typeof(IBaseEvent)), Is.EqualTo("explicit-topic"));
+    }
+
+    [Test]
+    public void GetTopicToPublishTo_UnmappedConcreteType_ReturnsDefaultTopic()
     {
         var topology = new PubSubEventTopology();
 
-        Assert.That(() => topology.Publishes(typeof(AbstractEvent)), Throws.ArgumentException);
+        Assert.That(topology.GetTopicToPublishTo(typeof(SomeEvent)), Is.EqualTo($"events.{typeof(SomeEvent).FullName}"));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaUnmappedInterface_ReturnsInterfacesDefaultTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.SubscribeTo<IBaseEvent, IBaseEvent>();
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"events.{typeof(IBaseEvent).FullName}" }));
+    }
+
+    [Test]
+    public void GetDeclaredPublishTopics_DeclaredInterface_ReturnsItsDefaultTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.Publishes<IBaseEvent>();
+
+        Assert.That(topology.GetDeclaredPublishTopics(), Is.EquivalentTo(new[] { $"events.{typeof(IBaseEvent).FullName}" }));
     }
 
     [Test]

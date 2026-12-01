@@ -285,6 +285,20 @@ public class DispatcherTests
     }
 
     [Test]
+    public async Task Publish_UnmappedInterface_ThrowsBeforeAnyPubSubCall()
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+        var operation = new TransportOperation(new OutgoingMessage("message-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(ISomeEvent)));
+
+        var dispatch = async () => await dispatcher.Dispatch(new TransportOperations(operation), new TransportTransaction()).ConfigureAwait(false);
+
+        Assert.That(dispatch, Throws.InvalidOperationException.With.Message.Contain(typeof(ISomeEvent).FullName));
+        Assert.That(invoker.Calls, Is.Empty);
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+    }
+
+    [Test]
     public async Task GetClient_BuildFails_RetriesOnNextCall()
     {
         var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
@@ -435,4 +449,6 @@ public class DispatcherTests
     }
 
     sealed class SomeEvent : IEvent;
+
+    interface ISomeEvent : IEvent;
 }

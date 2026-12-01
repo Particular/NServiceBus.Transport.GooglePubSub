@@ -94,7 +94,7 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
         // Installers create only the topics of declared and mapped event types. When installers are enabled,
         // the first publish to each topic checks it, including one the installer created in this process.
-        var topicId = topology.GetPublishTopic(operation.MessageType);
+        var topicId = topology.GetTopicToPublishTo(operation.MessageType);
         var destinationPublisher = GetPublisher(topicId);
 
         if (setupInfrastructure)
