@@ -19,6 +19,10 @@ using System.Linq;
 /// <see cref="SubscribeTo{TEvent, TConcrete}"/> call for each concrete implementation it should
 /// receive; polymorphic dispatch is not inferred automatically.
 /// </para>
+/// <para>
+/// Publishing an interface or abstract event type throws unless <see cref="PublishTo{TEvent}"/> maps it
+/// or <see cref="Publishes{TEvent}"/> declares it.
+/// </para>
 /// </remarks>
 public sealed class PubSubEventTopology
 {
@@ -70,27 +74,18 @@ public sealed class PubSubEventTopology
     /// <summary>
     /// Declares that this endpoint publishes <typeparamref name="TEvent"/>, so that installers create its topic.
     /// The topic is the one <see cref="PublishTo{TEvent}"/> maps it to, or otherwise its default topic.
+    /// Publishing an interface or abstract event type without a mapping requires this declaration.
     /// </summary>
-    /// <exception cref="ArgumentException"><typeparamref name="TEvent"/> is an interface or abstract class.</exception>
     public void Publishes<TEvent>() => Publishes(typeof(TEvent));
 
     /// <summary>
     /// Declares that this endpoint publishes <paramref name="eventType"/>, so that installers create its topic.
     /// The topic is the one <see cref="PublishTo(Type, string)"/> maps it to, or otherwise its default topic.
+    /// Publishing an interface or abstract event type without a mapping requires this declaration.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="eventType"/> is an interface or abstract class.</exception>
     public void Publishes(Type eventType)
     {
         ArgumentNullException.ThrowIfNull(eventType);
-
-        // See docs/decisions/2026-11-26-declare-published-event-types.md.
-        if (eventType.IsInterface || eventType.IsAbstract)
-        {
-            throw new ArgumentException(
-                $"'{eventType.FullName}' is an interface or abstract class. Native Pub/Sub topics are per concrete event type, " +
-                "so declare each concrete event type this endpoint publishes.",
-                nameof(eventType));
-        }
 
         publishedEventTypes.TryAdd(eventType, 0);
     }
@@ -125,6 +120,28 @@ public sealed class PubSubEventTopology
 
     internal string GetPublishTopic(Type eventType) =>
         publishTopics.TryGetValue(eventType, out var topic) ? topic : DefaultTopic(eventType);
+
+    // Only the dispatcher calls this. Subscribers resolve SubscribeTo<TEvent, TConcrete>() through GetPublishTopic, so the check cannot live there.
+    // See docs/decisions/2026-12-01-unmapped-interface-publish.md.
+    internal string GetTopicToPublishTo(Type eventType)
+    {
+        if (publishTopics.TryGetValue(eventType, out var topic))
+        {
+            return topic;
+        }
+
+        if ((eventType.IsInterface || eventType.IsAbstract) && !publishedEventTypes.ContainsKey(eventType))
+        {
+            throw new InvalidOperationException(
+                $"Cannot publish '{eventType.FullName}' because it is an interface or abstract class without a topic mapping. " +
+                "Native Pub/Sub topics are per concrete event type, so only a subscriber that maps this type explicitly would receive it, " +
+                "and Pub/Sub discards an event published to a topic without subscriptions. " +
+                $"Call Topology.Publishes<{eventType.Name}>() to publish it to its default topic '{DefaultTopic(eventType)}', " +
+                $"or Topology.PublishTo<{eventType.Name}>(topicId) to publish it to a topic you choose.");
+        }
+
+        return DefaultTopic(eventType);
+    }
 
     /// <summary>
     /// The validated topics of the event types declared with <see cref="Publishes(Type)"/> or mapped with
