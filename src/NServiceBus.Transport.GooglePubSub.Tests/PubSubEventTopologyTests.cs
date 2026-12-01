@@ -66,15 +66,25 @@ public class PubSubEventTopologyTests
         Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"dev-events.{typeof(SomeEvent).FullName}" }));
     }
 
-    [TestCase(typeof(IBaseEvent))]
-    [TestCase(typeof(AbstractEvent))]
-    public void GetTopicToPublishTo_UnmappedInterfaceOrAbstractType_ThrowsNamingTypeAndFixes(Type eventType)
+    [TestCase(typeof(IBaseEvent), "PubSubEventTopologyTests.IBaseEvent")]
+    [TestCase(typeof(AbstractEvent), "PubSubEventTopologyTests.AbstractEvent")]
+    public void GetTopicToPublishTo_UnmappedInterfaceOrAbstractType_ThrowsNamingTypeAndFixes(Type eventType, string typeNameInCode)
     {
         var topology = new PubSubEventTopology();
 
         var exception = Assert.Throws<InvalidOperationException>(() => topology.GetTopicToPublishTo(eventType));
 
-        Assert.That(exception!.Message, Does.Contain(eventType.FullName).And.Contain($"Topology.Publishes<{eventType.Name}>()").And.Contain($"Topology.PublishTo<{eventType.Name}>(topicId)"));
+        Assert.That(exception!.Message, Does.Contain(eventType.FullName).And.Contain($"Topology.Publishes<{typeNameInCode}>()").And.Contain($"Topology.PublishTo<{typeNameInCode}>(topicId)"));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_UnmappedInterface_ThrowsNamingNestedType()
+    {
+        var topology = new PubSubEventTopology();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => topology.GetSubscribeTopics(typeof(IBaseEvent)));
+
+        Assert.That(exception!.Message, Does.Contain("Topology.SubscribeTo<PubSubEventTopologyTests.IBaseEvent, YourConcreteEventType>()"));
     }
 
     [TestCase(typeof(IBaseEvent))]
