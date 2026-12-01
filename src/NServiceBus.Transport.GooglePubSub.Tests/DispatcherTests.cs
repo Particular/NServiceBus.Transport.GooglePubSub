@@ -299,6 +299,22 @@ public class DispatcherTests
     }
 
     [Test]
+    public async Task Dispatch_UnmappedInterfacePublishInBatch_DispatchesNoOperation()
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+        var send = new TransportOperation(new OutgoingMessage("send-id", [], ReadOnlyMemory<byte>.Empty), new UnicastAddressTag("destination"));
+        var publish = new TransportOperation(new OutgoingMessage("publish-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent)));
+        var unmappedPublish = new TransportOperation(new OutgoingMessage("unmapped-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(ISomeEvent)));
+
+        var dispatch = async () => await dispatcher.Dispatch(new TransportOperations(send, publish, unmappedPublish), new TransportTransaction()).ConfigureAwait(false);
+
+        Assert.That(dispatch, Throws.InvalidOperationException.With.Message.Contain(typeof(ISomeEvent).FullName));
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+        Assert.That(invoker.Calls, Is.Empty);
+    }
+
+    [Test]
     public async Task GetClient_BuildFails_RetriesOnNextCall()
     {
         var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
