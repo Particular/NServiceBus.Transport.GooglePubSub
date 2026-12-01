@@ -2,6 +2,7 @@ namespace Transport.GooglePubSub;
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -21,13 +22,28 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     {
         ArgumentNullException.ThrowIfNull(outgoingMessages);
 
-        // Resolve every publish topic before dispatching anything, so that a rejected publish does not send the rest of the batch on each retry.
-        var publishes = outgoingMessages.MulticastTransportOperations
-            .Select(operation => (operation, topicId: topology.GetTopicToPublishTo(operation.MessageType)))
-            .ToList();
+        // Check every operation before dispatching anything, so that a rejected operation does not send the rest of the batch on each retry.
+        var sends = new List<UnicastTransportOperation>(outgoingMessages.UnicastTransportOperations.Count);
+        foreach (var operation in outgoingMessages.UnicastTransportOperations)
+        {
+            if (TryCaptureSatelliteDelayedRetry(operation, transaction))
+            {
+                continue;
+            }
+
+            DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
+            sends.Add(operation);
+        }
+
+        var publishes = new List<(MulticastTransportOperation operation, string topicId)>(outgoingMessages.MulticastTransportOperations.Count);
+        foreach (var operation in outgoingMessages.MulticastTransportOperations)
+        {
+            DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
+            publishes.Add((operation, topology.GetTopicToPublishTo(operation.MessageType)));
+        }
 
         await Task.WhenAll(
-            Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, transaction, cancellationToken))),
+            Task.WhenAll(sends.Select(operation => Send(operation, cancellationToken))),
             Task.WhenAll(publishes.Select(publish => Publish(publish.operation, publish.topicId, cancellationToken))))
             .ConfigureAwait(false);
     }
@@ -59,15 +75,8 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         }
     }
 
-    async Task Send(UnicastTransportOperation operation, TransportTransaction transaction, CancellationToken cancellationToken)
+    async Task Send(UnicastTransportOperation operation, CancellationToken cancellationToken)
     {
-        if (TryCaptureSatelliteDelayedRetry(operation, transaction))
-        {
-            return;
-        }
-
-        DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
-
         var destination = ResourceNamePrefixer.Apply(settings.ResourceNamePrefix, operation.Destination);
         var publisher = await GetPublisher(destination).GetClient(cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(PubSubMessageMapper.ToPubsubMessage(operation)).ConfigureAwait(false);
@@ -95,8 +104,6 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
 
     async Task Publish(MulticastTransportOperation operation, string topicId, CancellationToken cancellationToken)
     {
-        DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
-
         // Installers create only the topics of declared and mapped event types. When installers are enabled,
         // the first publish to each topic checks it, including one the installer created in this process.
         var destinationPublisher = GetPublisher(topicId);

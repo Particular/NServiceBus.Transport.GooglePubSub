@@ -314,6 +314,41 @@ public class DispatcherTests
         Assert.That(invoker.Calls, Is.Empty);
     }
 
+    [TestCaseSource(nameof(DelayedOperations))]
+    public async Task Dispatch_DelayedOperationInBatch_DispatchesNoOperation(TransportOperation delayed)
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+        var send = new TransportOperation(new OutgoingMessage("send-id", [], ReadOnlyMemory<byte>.Empty), new UnicastAddressTag("destination"));
+        var publish = new TransportOperation(new OutgoingMessage("publish-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent)));
+
+        var dispatch = async () => await dispatcher.Dispatch(new TransportOperations(send, publish, delayed), new TransportTransaction()).ConfigureAwait(false);
+
+        Assert.That(dispatch, Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(ExpectedDelayedDeliveryMessage("delayed-id")));
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+        Assert.That(invoker.Calls, Is.Empty);
+    }
+
+    [Test]
+    public async Task Dispatch_SatelliteRetryInBatch_CapturesRetryAndDispatchesOtherOperations()
+    {
+        var invoker = new RecordingCallInvoker();
+        var dispatcher = CreateDispatcherWithCallInvoker(invoker);
+        var transaction = RecoveringTransaction();
+        var retry = new TransportOperation(RetryCopy(), new UnicastAddressTag("input"), new DispatchProperties { DelayDeliveryWith = new DelayDeliveryWith(TimeSpan.FromSeconds(5)) });
+        var send = new TransportOperation(new OutgoingMessage("send-id", [], ReadOnlyMemory<byte>.Empty), new UnicastAddressTag("destination"));
+        var publish = new TransportOperation(new OutgoingMessage("publish-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent)));
+
+        await dispatcher.Dispatch(new TransportOperations(retry, send, publish), transaction).ConfigureAwait(false);
+        await dispatcher.ShutdownAsync().ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(transaction.Get<PendingDelayedRetry>().Delay, Is.EqualTo(TimeSpan.FromSeconds(5)));
+            Assert.That(invoker.Calls.Count(call => call == "Publish"), Is.EqualTo(2));
+        });
+    }
+
     [Test]
     public async Task GetClient_BuildFails_RetriesOnNextCall()
     {
@@ -455,6 +490,12 @@ public class DispatcherTests
     [
         new() { DelayDeliveryWith = new DelayDeliveryWith(TimeSpan.FromSeconds(5)) },
         new() { DoNotDeliverBefore = new DoNotDeliverBefore(DateTimeOffset.UtcNow.AddMinutes(1)) }
+    ];
+
+    static TestCaseData[] DelayedOperations() =>
+    [
+        new TestCaseData(new TransportOperation(new OutgoingMessage("delayed-id", [], ReadOnlyMemory<byte>.Empty), new UnicastAddressTag("destination"), new DispatchProperties { DelayDeliveryWith = new DelayDeliveryWith(TimeSpan.FromSeconds(5)) })).SetArgDisplayNames("send"),
+        new TestCaseData(new TransportOperation(new OutgoingMessage("delayed-id", [], ReadOnlyMemory<byte>.Empty), new MulticastAddressTag(typeof(SomeEvent)), new DispatchProperties { DoNotDeliverBefore = new DoNotDeliverBefore(DateTimeOffset.UtcNow.AddMinutes(1)) })).SetArgDisplayNames("publish")
     ];
 
     // The delay check runs before any Pub/Sub client is created, so no service is needed.
