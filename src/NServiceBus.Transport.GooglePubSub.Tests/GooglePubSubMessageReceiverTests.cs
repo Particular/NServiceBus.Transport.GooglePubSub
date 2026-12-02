@@ -660,9 +660,9 @@ public class GooglePubSubMessageReceiverTests
 
         int createAttempts;
 
-        public override Task<Topic> GetTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
+        public override Task<Topic> GetTopicAsync(TopicName topic, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
 
             if (subscriber.MissingTopicIds.ContainsKey(topic.TopicId))
             {
@@ -672,9 +672,9 @@ public class GooglePubSubMessageReceiverTests
             return Task.FromResult(new Topic { TopicName = topic });
         }
 
-        public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
+        public override Task<Topic> CreateTopicAsync(TopicName name, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
             Interlocked.Increment(ref createAttempts);
 
             if (!subscriber.MissingTopicIds.TryRemove(name.TopicId, out _))
@@ -865,9 +865,9 @@ public class GooglePubSubMessageReceiverTests
             });
         }
 
-        public override Task<Subscription> CreateSubscriptionAsync(Subscription request, CancellationToken cancellationToken)
+        public override Task<Subscription> CreateSubscriptionAsync(Subscription request, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
             Interlocked.Increment(ref createAttempts);
 
             if (DenyCreate)
@@ -889,9 +889,9 @@ public class GooglePubSubMessageReceiverTests
             return Task.FromResult(request);
         }
 
-        public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
+        public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
 
             if (DeleteFailure is not null)
             {
