@@ -3,6 +3,7 @@ namespace NServiceBus.Transport.GooglePubSub;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Google.Api.Gax.Grpc;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
@@ -23,7 +24,8 @@ static class PubSubInstaller
 
         try
         {
-            await admin.GetTopicAsync(TopicName.FromProjectTopic(projectId, topicId), cancellationToken).ConfigureAwait(false);
+            var topicName = TopicName.FromProjectTopic(projectId, topicId);
+            await RetryUnanswered(callSettings => admin.GetTopicAsync(topicName, callSettings), cancellationToken).ConfigureAwait(false);
             return false;
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
@@ -42,7 +44,7 @@ static class PubSubInstaller
 
         try
         {
-            await admin.CreateTopicAsync(topicName, cancellationToken).ConfigureAwait(false);
+            await RetryUnanswered(callSettings => admin.CreateTopicAsync(topicName, callSettings), cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
@@ -81,7 +83,7 @@ static class PubSubInstaller
 
         try
         {
-            await admin.CreateSubscriptionAsync(subscription, cancellationToken).ConfigureAwait(false);
+            await RetryUnanswered(callSettings => admin.CreateSubscriptionAsync(subscription, callSettings), cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
         {
@@ -99,10 +101,38 @@ static class PubSubInstaller
 
         try
         {
-            await admin.DeleteSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+            await RetryUnanswered(async callSettings =>
+            {
+                await admin.DeleteSubscriptionAsync(subscriptionName, callSettings).ConfigureAwait(false);
+                return true;
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
+        }
+    }
+
+    public static Task<Subscription> GetSubscription(SubscriberServiceApiClient admin, SubscriptionName subscriptionName, CancellationToken cancellationToken = default) =>
+        RetryUnanswered(callSettings => admin.GetSubscriptionAsync(subscriptionName, callSettings), cancellationToken);
+
+    internal const int MaxAttempts = 3;
+    internal static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(20);
+
+    // Pub/Sub occasionally leaves an administration call unanswered. GAX applies one deadline to all
+    // attempts of a call, so it cannot retry such a call. The calls here are idempotent.
+#pragma warning disable PS0013 // The CallSettings argument carries the cancellation token.
+    static async Task<T> RetryUnanswered<T>(Func<CallSettings, Task<T>> call, CancellationToken cancellationToken)
+#pragma warning restore PS0013
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await call(CallSettings.FromCancellationToken(cancellationToken).WithTimeout(AttemptTimeout)).ConfigureAwait(false);
+            }
+            catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded && attempt < MaxAttempts && !cancellationToken.IsCancellationRequested)
+            {
+            }
         }
     }
 }

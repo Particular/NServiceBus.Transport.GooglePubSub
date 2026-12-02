@@ -88,7 +88,7 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
 
         try
         {
-            return await subscriberAdmin.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+            return await PubSubInstaller.GetSubscription(subscriberAdmin, subscriptionName, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
@@ -103,7 +103,7 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
             throw new InvalidOperationException($"Cannot subscribe to '{eventType.FullName}' because topic '{topicId}' does not exist in project '{settings.ProjectId}'. Installers are disabled, so subscribing does not create topics. Enable installers, or create the topic during deployment.", ex);
         }
 
-        return await subscriberAdmin.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+        return await PubSubInstaller.GetSubscription(subscriberAdmin, subscriptionName, cancellationToken).ConfigureAwait(false);
     }
 
     async Task Unsubscribe(Type eventType, CancellationToken cancellationToken)

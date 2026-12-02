@@ -660,9 +660,9 @@ public class GooglePubSubMessageReceiverTests
 
         int createAttempts;
 
-        public override Task<Topic> GetTopicAsync(TopicName topic, CancellationToken cancellationToken = default)
+        public override Task<Topic> GetTopicAsync(TopicName topic, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
 
             if (subscriber.MissingTopicIds.ContainsKey(topic.TopicId))
             {
@@ -672,9 +672,9 @@ public class GooglePubSubMessageReceiverTests
             return Task.FromResult(new Topic { TopicName = topic });
         }
 
-        public override Task<Topic> CreateTopicAsync(TopicName name, CancellationToken cancellationToken = default)
+        public override Task<Topic> CreateTopicAsync(TopicName name, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
             Interlocked.Increment(ref createAttempts);
 
             if (!subscriber.MissingTopicIds.TryRemove(name.TopicId, out _))
@@ -844,12 +844,9 @@ public class GooglePubSubMessageReceiverTests
             }
         }
 
-        // Overrides SubscriberServiceApiClient's fixed virtual signature, whose CancellationToken
-        // parameter is not optional either.
-#pragma warning disable PS0003
-        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
+        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
             ReadSubscriptionIds.Enqueue(subscription.SubscriptionId);
 
             if (MissingSubscriptionIds.ContainsKey(subscription.SubscriptionId))
@@ -865,9 +862,9 @@ public class GooglePubSubMessageReceiverTests
             });
         }
 
-        public override Task<Subscription> CreateSubscriptionAsync(Subscription request, CancellationToken cancellationToken)
+        public override Task<Subscription> CreateSubscriptionAsync(Subscription request, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
             Interlocked.Increment(ref createAttempts);
 
             if (DenyCreate)
@@ -889,9 +886,9 @@ public class GooglePubSubMessageReceiverTests
             return Task.FromResult(request);
         }
 
-        public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
+        public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
 
             if (DeleteFailure is not null)
             {
@@ -907,6 +904,9 @@ public class GooglePubSubMessageReceiverTests
             return Task.CompletedTask;
         }
 
+        // Overrides SubscriberServiceApiClient's fixed virtual signatures, whose CancellationToken
+        // parameter is not optional either.
+#pragma warning disable PS0003
         public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public override Task ModifyAckDeadlineAsync(SubscriptionName subscription, IEnumerable<string> ackIds, int ackDeadlineSeconds, CancellationToken cancellationToken) => Task.CompletedTask;
