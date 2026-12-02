@@ -37,7 +37,8 @@ public class SubscriptionPumpTests
         Assert.Multiple(() =>
         {
             Assert.That(request.SubscriptionAsSubscriptionName, Is.EqualTo(TestSubscription));
-            Assert.That(request.MaxOutstandingMessages, Is.EqualTo(3));
+            Assert.That(request.MaxOutstandingMessages, Is.EqualTo(30), "Messages in a delayed retry count toward the limit, so it is ten times the concurrency.");
+            Assert.That(request.MaxOutstandingBytes, Is.EqualTo(100_000_000));
             Assert.That(request.ClientId, Is.Not.Empty);
             Assert.That(request.ProtocolVersion, Is.EqualTo(1));
         });
@@ -783,8 +784,34 @@ public class SubscriptionPumpTests
         });
     }
 
+    [Test]
+    public async Task LeaseRenewalCap_AppliesOnlyOnceProcessingStarts()
+    {
+        var client = new FakeSubscriberServiceApiClient();
+        var stream = client.EnqueueStream();
+        var renewalOfB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ModifyingAckDeadline = (ackIds, seconds) =>
+        {
+            if (seconds > 0 && ackIds.Contains("ack-B"))
+            {
+                renewalOfB.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+        var (pump, releaseHandlerA) = await StartWithMessageWaitingForSlot(client, stream, CancellationToken.None, maxLeaseDuration: TimeSpan.Zero).ConfigureAwait(false);
+
+        // A zero cap stops renewal of a running handler at once, but B is still waiting for the slot A holds.
+        await renewalOfB.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+
+        releaseHandlerA.SetResult();
+        await pump.Stop().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.That(client.ModifiedDeadlines, Has.None.Matches<(IReadOnlyList<string> AckIds, int Seconds)>(deadline => deadline.Seconds > 0 && deadline.AckIds.Contains("ack-A")));
+    }
+
     // Concurrency 1: message A takes the only slot and blocks until released, so message B waits for a slot.
-    static async Task<(SubscriptionPump Pump, TaskCompletionSource ReleaseHandlerA)> StartWithMessageWaitingForSlot(FakeSubscriberServiceApiClient client, FakeStream stream, CancellationToken cancellationToken)
+    static async Task<(SubscriptionPump Pump, TaskCompletionSource ReleaseHandlerA)> StartWithMessageWaitingForSlot(FakeSubscriberServiceApiClient client, FakeStream stream, CancellationToken cancellationToken, TimeSpan? maxLeaseDuration = null)
     {
         var handlerAStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseHandlerA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -802,7 +829,7 @@ public class SubscriptionPumpTests
             (_, _, _) => { },
             NullLogger.Instance,
             UnexpectedErrorQueue.Instance);
-        var pump = CreatePump(client, maxConcurrency: 1, processor);
+        var pump = CreatePump(client, maxConcurrency: 1, processor, maxLeaseDuration: maxLeaseDuration);
 
         pump.Start();
         await stream.Requests.Reader.ReadAsync(cancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
@@ -867,11 +894,12 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
+            maxLeaseDuration: maxLeaseDuration,
             criticalErrorThreshold: criticalErrorThreshold,
             keepAliveInterval: keepAliveInterval,
             subscriptionDeleted: subscriptionDeleted,
