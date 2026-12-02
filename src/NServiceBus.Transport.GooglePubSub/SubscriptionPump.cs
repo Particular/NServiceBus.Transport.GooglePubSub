@@ -32,6 +32,11 @@ sealed partial class SubscriptionPump
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
 
+    // A message in a delayed retry counts toward the stream's limit until its deadline expires, so the
+    // limit leaves room above the concurrency limit. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
+    const int OutstandingMessagesPerConcurrencySlot = 10;
+    const long MaxOutstandingBytes = 100_000_000;
+
     readonly SubscriberServiceApiClient client;
     readonly SubscriptionName subscriptionName;
     readonly int maxConcurrency;
@@ -260,7 +265,8 @@ sealed partial class SubscriptionPump
             SubscriptionAsSubscriptionName = subscriptionName,
             StreamAckDeadlineSeconds = LeaseExtensionSeconds,
             ClientId = clientId,
-            MaxOutstandingMessages = maxConcurrency,
+            MaxOutstandingMessages = (long)maxConcurrency * OutstandingMessagesPerConcurrencySlot,
+            MaxOutstandingBytes = MaxOutstandingBytes,
             ProtocolVersion = KeepAliveProtocolVersion
         }).ConfigureAwait(false);
 
@@ -344,6 +350,11 @@ sealed partial class SubscriptionPump
             concurrencyLimiter.Release();
             await Complete(receivedMessage.AckId, ProcessingOutcome.Nack, CancellationToken.None).ConfigureAwait(false);
             return;
+        }
+
+        if (leases.TryGetValue(receivedMessage.AckId, out var lease))
+        {
+            lease.MarkProcessingStarted(DateTimeOffset.UtcNow);
         }
 
         await ProcessMessage(receivedMessage, processingCancellation.Token).ConfigureAwait(false);
@@ -444,7 +455,8 @@ sealed partial class SubscriptionPump
 
         foreach (var (ackId, lease) in leases)
         {
-            if (now - lease.ReceivedAt >= maxLeaseDuration)
+            // The cap limits handler time, so a message waiting for a slot is renewed until it starts.
+            if (lease.ProcessingStartedAt is { } processingStartedAt && now - processingStartedAt >= maxLeaseDuration)
             {
                 if (!lease.RenewalCapLogged)
                 {
@@ -574,13 +586,18 @@ sealed partial class SubscriptionPump
 
     sealed class Lease(string messageId, DateTimeOffset receivedAt)
     {
-        public string MessageId { get; } = messageId;
+        // Written by the processing task and read by the renewal loop; zero until processing starts.
+        long processingStartedAtTicks;
 
-        public DateTimeOffset ReceivedAt { get; } = receivedAt;
+        public string MessageId { get; } = messageId;
 
         public DateTimeOffset RenewAt { get; set; } = receivedAt;
 
         public bool RenewalCapLogged { get; set; }
+
+        public DateTimeOffset? ProcessingStartedAt => Volatile.Read(ref processingStartedAtTicks) is var ticks and not 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+
+        public void MarkProcessingStarted(DateTimeOffset startedAt) => Volatile.Write(ref processingStartedAtTicks, startedAt.UtcTicks);
     }
 
     [LoggerMessage(LogLevel.Warning, "The StreamingPull connection to subscription '{SubscriptionId}' failed. Reconnecting in {Backoff}.")]

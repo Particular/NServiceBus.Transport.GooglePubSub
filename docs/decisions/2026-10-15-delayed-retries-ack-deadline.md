@@ -30,6 +30,7 @@ The transport reports `SupportsDelayedDelivery` and supports delayed retries of 
 - Before a delayed retry, the transport checks the remaining retention from the message's publish time. It requires more than the rounded retry delay plus a 30-second safety margin. Insufficient remaining retention or a missing publish time logs a warning and sends the message to the error queue.
 - When the transport moves a message to the error queue instead of delaying it, the fault headers describe the handler's exception, and the warning states why the transport did not delay the message.
 - The subscription pump sets the message's ack deadline to the delay, rounded up to whole seconds, instead of acknowledging it.
+- The subscription pump opens each `StreamingPull` stream with `MaxOutstandingMessages` of ten times the concurrency limit and `MaxOutstandingBytes` of 100,000,000. The receiver's concurrency limiter, not the stream, limits how many handlers run. The renewal cap counts from the start of the handler, so a message waiting for a slot is renewed until it starts.
 - Pub/Sub cannot modify a message on redelivery. The receiver keeps immediate failures and the header snapshot per subscription and message ID, in an LRU cache of 1,000 entries like the retry counts of the SQS and RabbitMQ transports. On each redelivery, the snapshot replaces the received attributes, so headers core adds, changes, or removes on the copy carry over as a published copy would. Immediate failures restart from zero when a delayed retry is scheduled, as core [expects for a delayed retry](https://github.com/Particular/NServiceBus/blob/master/docs/recoverability.md#counting-failures).
 - Delayed sends and saga timeouts throw `NotSupportedException` when they are sent, from a routing behavior. The dispatcher throws the same exception for operations that bypass the pipeline.
 
@@ -56,6 +57,10 @@ Implemented in [pull request #22](https://github.com/Particular/NServiceBus.Tran
 - Subscription retention, counted from publish time, is the upper bound on how long a message can retry. Core's one-day check measures time since the previous delayed retry, because `DelayedRetry` refreshes `NServiceBus.Retries.Timestamp` each time. With delays of at most 600 seconds, that check applies only after a long outage.
 - The pump removes a message's lease before setting its deadline, and the deadline call waits for any renewal batch that is already running, so a lease renewal cannot shorten or replace a delay.
 - With `SupportsDelayedDelivery` set, core no longer rejects delayed sends itself, so the transport's routing behavior does it.
+- A message in a delayed retry keeps its place under the stream's `MaxOutstandingMessages` until its deadline expires. Only an acknowledgment or a nack frees the place. A [measurement against Pub/Sub](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/79) used a stream with a limit of two and two unacknowledged messages. A third message was not delivered in the 20 seconds after one of the two got a 30-second ack deadline. The delayed message came back after 44 seconds, before the waiting one. With the limit equal to the concurrency limit, as many failing messages as handler slots stopped all delivery from the subscription. Concurrency drops to one during [automatic rate limiting](https://docs.particular.net/nservicebus/recoverability/#automatic-rate-limiting), so then a single delayed retry was enough. `When_messages_wait_for_delayed_retry` runs this case against Pub/Sub.
+- With a limit of ten times the concurrency, delivery stops only when ten times as many messages as handler slots are in a delayed retry on one stream at once. The factor was chosen, not measured. With the default policy, a failing message holds its place for at least 60 seconds of delays, so an 8-slot endpoint stops receiving at about 80 failing messages a minute. This is accepted: at that rate most messages fail. The stream also stops at 100,000,000 outstanding bytes, the default of Google's `SubscriberClient`; ten delayed retries of messages near the 10 MB limit reach it.
+- An instance holds up to ten times its concurrency limit of messages per subscription while they wait for a slot, and other instances cannot receive them. A backlog therefore spreads less evenly across scaled-out instances than with a limit equal to the concurrency. Each waiting message also costs memory, bounded by the byte limit, and lease renewal calls. Stopping the endpoint nacks waiting messages, so they are redelivered at once.
+- A waiting message has no renewal cap. When every handler hangs, the waiting messages stay leased to that instance until it stops. Counting the cap from receipt instead would expire them after `MaxAutoLeaseRenewalDuration`. With up to nine waiting messages for each slot, that would expire messages that only wait behind handlers taking more than about a ninth of the cap, under 7 minutes by default.
 
 ## Alternative approaches
 
@@ -78,6 +83,14 @@ Throwing from recoverability raises a critical error and nacks the message with 
 ### Require a minimum subscription retention
 
 A fixed minimum, such as 24 hours, would fail startup for short retention. Delayed retries do not need it, because the transport checks each message's remaining retention before every retry. Core's one-day check limits the time between delayed retries, not the total time a message can retry. A fixed minimum is also unrelated to the configured recoverability policy.
+
+### Keep the stream limit equal to the concurrency limit
+
+The transport would keep `MaxOutstandingMessages = MaxConcurrency` and publish the stall as a known limitation. It prefetches nothing beyond the slots, and spreads a backlog evenly across instances. It was rejected because a few failing messages stop the whole subscription, and other Particular transports move a delayed retry out of the queue, so users do not expect this.
+
+### Reopen the stream when delayed retries fill it
+
+Flow control applies to one stream, so a new stream may start without the delayed messages counted. The pump could count its delayed retries and reconnect before they fill the limit, keeping the limit equal to the concurrency. This depends on service behavior that was not measured, and a reconnect for every few failures adds latency and log noise. Worth measuring if the prefetch above causes problems.
 
 ### Use Cloud Tasks or a dead-letter chain
 
