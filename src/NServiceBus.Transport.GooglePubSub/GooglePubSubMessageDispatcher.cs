@@ -21,9 +21,14 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
     {
         ArgumentNullException.ThrowIfNull(outgoingMessages);
 
+        // Resolve every publish topic before dispatching anything, so that a rejected publish does not send the rest of the batch on each retry.
+        var publishes = outgoingMessages.MulticastTransportOperations
+            .Select(operation => (operation, topicId: topology.GetTopicToPublishTo(operation.MessageType)))
+            .ToList();
+
         await Task.WhenAll(
             Task.WhenAll(outgoingMessages.UnicastTransportOperations.Select(operation => Send(operation, transaction, cancellationToken))),
-            Task.WhenAll(outgoingMessages.MulticastTransportOperations.Select(operation => Publish(operation, cancellationToken))))
+            Task.WhenAll(publishes.Select(publish => Publish(publish.operation, publish.topicId, cancellationToken))))
             .ConfigureAwait(false);
     }
 
@@ -88,13 +93,12 @@ sealed partial class GooglePubSubMessageDispatcher(GooglePubSubTransportSettings
         return true;
     }
 
-    async Task Publish(MulticastTransportOperation operation, CancellationToken cancellationToken)
+    async Task Publish(MulticastTransportOperation operation, string topicId, CancellationToken cancellationToken)
     {
         DelayedDeliveryNotSupported.ThrowIfRequested(operation.Properties, operation.Message.MessageId);
 
         // Installers create only the topics of declared and mapped event types. When installers are enabled,
         // the first publish to each topic checks it, including one the installer created in this process.
-        var topicId = topology.GetPublishTopic(operation.MessageType);
         var destinationPublisher = GetPublisher(topicId);
 
         if (setupInfrastructure)

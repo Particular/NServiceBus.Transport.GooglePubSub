@@ -85,6 +85,33 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
         }
 
         // These publish an interface type directly, which goes to the interface's own default topic.
+        // Publishing an unmapped interface throws, so each publisher declares it.
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_interface.Publisher)))
+        {
+            topology.Publishes<When_publishing_an_interface.IMyEvent>();
+        }
+
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_interface_with_unobtrusive.Publisher)))
+        {
+            topology.Publishes<When_publishing_an_interface_with_unobtrusive.IMyEvent>();
+        }
+
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_pre_created_interface.Publisher)))
+        {
+            topology.Publishes<When_publishing_pre_created_interface.IMyEvent>();
+        }
+
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_started_by_base_event_from_other_saga.Publisher)))
+        {
+            topology.Publishes<When_started_by_base_event_from_other_saga.ISomethingHappenedEvent>();
+        }
+
+        // Publishes the base interface that no endpoint subscribes to, and expects it not to be delivered.
+        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_subscribing_to_a_derived_event.Publisher)))
+        {
+            topology.Publishes<When_subscribing_to_a_derived_event.IBaseEvent>();
+        }
+
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_interface.Subscriber)))
         {
             topology.SubscribeTo<When_publishing_an_interface.IMyEvent, When_publishing_an_interface.IMyEvent>();
