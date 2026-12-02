@@ -6,7 +6,6 @@ using System.Text;
 using System.Threading.Tasks;
 using AcceptanceTesting.Customization;
 using AcceptanceTesting.Support;
-using global::Transport.GooglePubSub;
 using Google.Api.Gax;
 using NUnit.Framework;
 using Routing;

@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using global::Transport.GooglePubSub;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Pipeline;
 using NUnit.Framework;

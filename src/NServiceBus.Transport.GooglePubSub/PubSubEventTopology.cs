@@ -1,9 +1,10 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus;
 
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using Transport.GooglePubSub;
 
 /// <summary>
 /// Maps event types to Pub/Sub topics for native publish/subscribe.

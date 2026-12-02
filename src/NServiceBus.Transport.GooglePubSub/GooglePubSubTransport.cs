@@ -1,12 +1,12 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus;
 
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Api.Gax;
-using NServiceBus;
-using NServiceBus.Transport;
+using Transport;
+using Transport.GooglePubSub;
 
 /// <summary>
 /// An NServiceBus transport backed by Google Cloud Pub/Sub.

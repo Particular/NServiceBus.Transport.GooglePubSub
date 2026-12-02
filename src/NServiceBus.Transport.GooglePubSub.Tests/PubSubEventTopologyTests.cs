@@ -1,7 +1,6 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
-using global::Transport.GooglePubSub;
 using NUnit.Framework;
 
 [TestFixture]

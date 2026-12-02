@@ -5,7 +5,6 @@ using Google.Api.Gax;
 using NServiceBus;
 using NServiceBus.Transport;
 using NServiceBus.TransportTests;
-using Transport.GooglePubSub;
 
 public class ConfigureGooglePubSubTransportInfrastructure : IConfigureTransportInfrastructure
 {

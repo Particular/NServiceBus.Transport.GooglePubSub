@@ -1,4 +1,4 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus;
 
 using System;
 using Google.Api.Gax;
