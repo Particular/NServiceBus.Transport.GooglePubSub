@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
-using global::Transport.GooglePubSub;
 using Google.Cloud.PubSub.V1;
 using NServiceBus.Performance.TimeToBeReceived;
 using NUnit.Framework;

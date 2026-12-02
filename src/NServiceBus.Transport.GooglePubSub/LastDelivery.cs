@@ -1,4 +1,4 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus.Transport.GooglePubSub;
 
 /// <summary>
 /// Marks a delivery whose delivery attempt reached the subscription's <c>MaxDeliveryAttempts</c>, after which

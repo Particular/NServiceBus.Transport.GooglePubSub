@@ -6,7 +6,6 @@ Bind `GooglePubSubTransportOptions` to a configuration section, then pass it to 
 using System;
 using Microsoft.Extensions.Configuration;
 using NServiceBus;
-using Transport.GooglePubSub;
 
 var options = new GooglePubSubTransportOptions();
 configuration.GetSection("GooglePubSub").Bind(options);

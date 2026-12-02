@@ -1,4 +1,4 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus.Transport.GooglePubSub;
 
 /// <summary>
 /// What the subscription pump does with a received message after processing it.

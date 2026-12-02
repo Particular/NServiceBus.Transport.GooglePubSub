@@ -1,4 +1,4 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus.Transport.GooglePubSub;
 
 using System.Threading;
 using System.Threading.Tasks;

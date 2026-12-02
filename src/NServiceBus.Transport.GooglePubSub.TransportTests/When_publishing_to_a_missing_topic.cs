@@ -1,7 +1,6 @@
 namespace NServiceBus.TransportTests;
 
 using System.Threading.Tasks;
-using global::Transport.GooglePubSub;
 using Google.Cloud.PubSub.V1;
 using Grpc.Core;
 using NUnit.Framework;

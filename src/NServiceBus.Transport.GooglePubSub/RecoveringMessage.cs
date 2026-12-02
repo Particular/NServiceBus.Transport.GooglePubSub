@@ -1,4 +1,4 @@
-namespace Transport.GooglePubSub;
+namespace NServiceBus.Transport.GooglePubSub;
 
 /// <summary>
 /// Identifies the received message while its recoverability callback is running, so the dispatcher

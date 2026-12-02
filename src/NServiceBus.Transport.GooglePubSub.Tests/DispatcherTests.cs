@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using global::Transport.GooglePubSub;
 using Google.Api.Gax;
 using Google.Cloud.PubSub.V1;
 using Grpc.Core;

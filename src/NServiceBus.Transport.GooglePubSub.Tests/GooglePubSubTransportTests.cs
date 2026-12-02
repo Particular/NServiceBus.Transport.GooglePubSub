@@ -3,7 +3,6 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using global::Transport.GooglePubSub;
 using Google.Api.Gax;
 using Microsoft.Extensions.Configuration;
 using NUnit.Framework;
