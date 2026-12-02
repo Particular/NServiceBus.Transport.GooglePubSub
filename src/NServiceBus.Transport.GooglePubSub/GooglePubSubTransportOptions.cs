@@ -123,9 +123,11 @@ public sealed class GooglePubSubTransportOptions
 
     /// <summary>
     /// Maximum total duration the transport keeps extending a received message's ack deadline while
-    /// a handler is still processing it. <c>null</c> (the default) uses 60 minutes. Set this higher
-    /// than the endpoint's longest-running handler to avoid Pub/Sub redelivering a message while it
-    /// is still being processed. <see cref="TimeSpan.Zero"/> disables lease renewal.
+    /// a handler is still processing it, counted from the start of the handler. <c>null</c> (the default)
+    /// uses 60 minutes. Set this higher than the endpoint's longest-running handler to avoid Pub/Sub
+    /// redelivering a message while it is still being processed. <see cref="TimeSpan.Zero"/> disables
+    /// lease renewal of running handlers. A message waiting for a concurrency slot is renewed until its
+    /// handler starts.
     /// </summary>
     /// <remarks>
     /// Lease renewal is best effort: if a <c>ModifyAckDeadline</c> call fails, the lease is not
