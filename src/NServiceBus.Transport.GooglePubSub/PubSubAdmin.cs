@@ -12,7 +12,7 @@ using Grpc.Core;
 /// Creates the topics and subscriptions the transport needs, ignoring "already exists" so
 /// installers can run safely from every endpoint instance.
 /// </summary>
-static class PubSubInstaller
+static class PubSubAdmin
 {
     /// <summary>
     /// Reads the topic and creates it only when Pub/Sub reports that it does not exist, so an identity

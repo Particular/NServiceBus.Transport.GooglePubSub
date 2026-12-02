@@ -14,7 +14,7 @@ Creating the topic does not deliver events published before a subscription exist
 
 With installers enabled, the dispatcher makes sure each event topic exists before the first publish to it.
 
-- It reads the topic with `GetTopic` and creates it only when Pub/Sub reports `NotFound`. It ignores `AlreadyExists` from a concurrent creator. Subscribing with installers enabled uses the same method, `PubSubInstaller.EnsureTopicExists`.
+- It reads the topic with `GetTopic` and creates it only when Pub/Sub reports `NotFound`. It ignores `AlreadyExists` from a concurrent creator. Subscribing with installers enabled uses the same method, `PubSubAdmin.EnsureTopicExists`.
 - It records the topic only after a check succeeds, and does not check it again in that process. The next publish repeats a failed or canceled check.
 - It logs at `Information` level when it creates a topic.
 - After the check, a publish that still finds the topic missing throws. [Core's dispatcher contract](https://github.com/Particular/NServiceBus/blob/master/docs/message-dispatchers.md#multicast-operations) allows a transport to skip or throw.

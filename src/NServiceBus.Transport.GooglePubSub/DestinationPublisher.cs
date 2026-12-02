@@ -49,7 +49,7 @@ sealed partial class DestinationPublisher(string topicId, GooglePubSubTransportS
             }
 
             var publisherAdmin = await factory.GetPublisherAdminAsync(cancellationToken).ConfigureAwait(false);
-            if (await PubSubInstaller.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false))
+            if (await PubSubAdmin.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false))
             {
                 LogTopicCreated(logger, topicId);
             }

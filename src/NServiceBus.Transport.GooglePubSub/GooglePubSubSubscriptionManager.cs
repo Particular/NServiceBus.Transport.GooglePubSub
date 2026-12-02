@@ -72,7 +72,7 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
 
         if (publisherAdmin is not null)
         {
-            await PubSubInstaller.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
+            await PubSubAdmin.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken).ConfigureAwait(false);
         }
 
         var subscription = await GetOrCreateSubscription(eventType, topicId, subscriptionId, subscriberAdmin, cancellationToken).ConfigureAwait(false);
@@ -88,7 +88,7 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
 
         try
         {
-            return await PubSubInstaller.GetSubscription(subscriberAdmin, subscriptionName, cancellationToken).ConfigureAwait(false);
+            return await PubSubAdmin.GetSubscription(subscriberAdmin, subscriptionName, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
@@ -96,14 +96,14 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
 
         try
         {
-            await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
+            await PubSubAdmin.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, topicId, subscriptionId, cancellationToken).ConfigureAwait(false);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound && !setupInfrastructure)
         {
             throw new InvalidOperationException($"Cannot subscribe to '{eventType.FullName}' because topic '{topicId}' does not exist in project '{settings.ProjectId}'. Installers are disabled, so subscribing does not create topics. Enable installers, or create the topic during deployment.", ex);
         }
 
-        return await PubSubInstaller.GetSubscription(subscriberAdmin, subscriptionName, cancellationToken).ConfigureAwait(false);
+        return await PubSubAdmin.GetSubscription(subscriberAdmin, subscriptionName, cancellationToken).ConfigureAwait(false);
     }
 
     async Task Unsubscribe(Type eventType, CancellationToken cancellationToken)
@@ -116,7 +116,7 @@ sealed class GooglePubSubSubscriptionManager(GooglePubSubTransportSettings setti
         // See docs/topology.md#events.
         var subscriberAdmin = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
 
-        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubInstaller.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
+        await Task.WhenAll(subscriptionIds.Select(subscriptionId => PubSubAdmin.DeleteSubscriptionIfExists(subscriberAdmin, settings.ProjectId, subscriptionId, cancellationToken))).ConfigureAwait(false);
     }
 
     // Keyed by topic, not event type: a base/interface type can map to several topics, and each

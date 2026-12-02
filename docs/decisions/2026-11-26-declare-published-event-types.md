@@ -22,7 +22,7 @@ The constraints:
 
 `PubSubEventTopology` gets two methods, `Publishes<TEvent>()` and `Publishes(Type)`. Each declares that the endpoint publishes an event type to the topic it would publish to anyway: the `PublishTo` mapping when there is one, and otherwise the default topic with `ResourceNamePrefix` applied.
 
-- When installers are enabled, `Initialize` creates the topic of each declared event type and of each `PublishTo` mapping. It reads each topic first and creates it only when Pub/Sub reports `NotFound`, using `PubSubInstaller.EnsureTopicExists` as the dispatcher and subscriber do.
+- When installers are enabled, `Initialize` creates the topic of each declared event type and of each `PublishTo` mapping. It reads each topic first and creates it only when Pub/Sub reports `NotFound`, using `PubSubAdmin.EnsureTopicExists` as the dispatcher and subscriber do.
 - The topology resolves the topic of a declared type in `Initialize`, after `ResourceNamePrefix` is known. A `PublishTo` mapping for the same type applies whether it is configured before or after `Publishes`. `Initialize` validates the topic IDs of declared and mapped event types whether or not installers are enabled, so an invalid name fails at startup.
 - `Publishes` accepts an interface or abstract type. For such a type, the declaration is also the opt-in that lets the dispatcher publish it; see [Require a mapping or declaration to publish an interface or abstract event type](2026-12-01-unmapped-interface-publish.md).
 - With installers disabled, a declaration has no effect after validation, except that it allows publishing an interface or abstract type.
