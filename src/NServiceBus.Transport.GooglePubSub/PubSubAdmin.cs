@@ -9,8 +9,9 @@ using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 
 /// <summary>
-/// Creates the topics and subscriptions the transport needs, ignoring "already exists" so
-/// installers can run safely from every endpoint instance.
+/// Reads, creates, and deletes topics and subscriptions for the installer, the dispatcher, the receiver,
+/// and subscribing and unsubscribing. Creating ignores "already exists" and deleting ignores "not found",
+/// so every endpoint instance can make these calls safely.
 /// </summary>
 static class PubSubAdmin
 {
