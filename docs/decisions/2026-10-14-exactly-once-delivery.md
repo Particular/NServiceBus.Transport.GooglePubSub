@@ -13,7 +13,7 @@ Separately, NServiceBus's own delivery guarantee for this transport is at-least-
 
 ## Decision
 
-Do not expose `EnableExactlyOnceDelivery` as a transport option. `PubSubInstaller.CreateSubscriptionIfMissing` creates subscriptions without it set.
+Do not expose `EnableExactlyOnceDelivery` as a transport option. `PubSubAdmin.CreateSubscriptionIfMissing` creates subscriptions without it set.
 
 Reasons:
 
@@ -34,7 +34,7 @@ Reasons:
 This would require:
 
 1. A new option, for example `EnableExactlyOnceDelivery` (`bool`, default `false`), on `GooglePubSubTransportOptions`, threaded through `GooglePubSubTransportSettings` to wherever subscriptions are created.
-2. Setting `Subscription.EnableExactlyOnceDelivery` in `PubSubInstaller.CreateSubscriptionIfMissing` when the option is set, and reconsidering the installer's hardcoded `AckDeadlineSeconds = 30`. Google recommends a longer deadline for exactly-once subscriptions, 60 seconds by default, to avoid network-induced false redeliveries.
+2. Setting `Subscription.EnableExactlyOnceDelivery` in `PubSubAdmin.CreateSubscriptionIfMissing` when the option is set, and reconsidering the installer's hardcoded `AckDeadlineSeconds = 30`. Google recommends a longer deadline for exactly-once subscriptions, 60 seconds by default, to avoid network-induced false redeliveries.
 3. Defining how the pump handles expired ack IDs and other completion RPC failures. An acknowledgment failure occurs after the handler has run, so handling it cannot undo the processing.
 4. Reviewing the pump's lease renewal interval and extension duration for exactly-once subscriptions.
 5. Documenting the regional-pinning requirement and latency cost so applications understand the guarantee's actual scope before enabling it.

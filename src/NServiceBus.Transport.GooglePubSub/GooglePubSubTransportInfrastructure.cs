@@ -114,7 +114,7 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
         // published to a topic without subscriptions, so a queue never gets only its topic.
         var addresses = receiveAddresses.Concat(ErrorQueueAddresses).Concat(SendingAddresses).Distinct(StringComparer.Ordinal);
         var queues = addresses.Select(address => CreateQueue(publisherAdmin, subscriberAdmin, address, cancellationToken));
-        var eventTopics = DeclaredEventTopics.Select(topicId => PubSubInstaller.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken));
+        var eventTopics = DeclaredEventTopics.Select(topicId => PubSubAdmin.EnsureTopicExists(publisherAdmin, settings.ProjectId, topicId, cancellationToken));
         await ProvisionQueues(queues.Concat(eventTopics), cancellationToken).ConfigureAwait(false);
     }
 
@@ -140,8 +140,8 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
 
     async Task CreateQueue(PublisherServiceApiClient publisherAdmin, SubscriberServiceApiClient subscriberAdmin, string address, CancellationToken cancellationToken)
     {
-        await PubSubInstaller.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
-        await PubSubInstaller.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
+        await PubSubAdmin.CreateTopicIfMissing(publisherAdmin, settings.ProjectId, address, cancellationToken).ConfigureAwait(false);
+        await PubSubAdmin.CreateSubscriptionIfMissing(subscriberAdmin, settings.ProjectId, address, address, cancellationToken).ConfigureAwait(false);
     }
 
     public override async Task Shutdown(CancellationToken cancellationToken = default)

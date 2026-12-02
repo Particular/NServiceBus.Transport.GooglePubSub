@@ -11,17 +11,17 @@ using Grpc.Core;
 using NUnit.Framework;
 
 [TestFixture]
-public class PubSubInstallerTests
+public class PubSubAdminTests
 {
     [Test]
     public async Task CreateSubscriptionIfMissing_UnansweredAttempt_RetriesWithAFreshDeadline()
     {
         var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), Answered());
 
-        await PubSubInstaller.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription").ConfigureAwait(false);
+        await PubSubAdmin.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription").ConfigureAwait(false);
 
         Assert.That(admin.Calls, Has.Count.EqualTo(2));
-        Assert.That(admin.Calls.Select(call => call.Expiration?.Timeout), Has.All.EqualTo(PubSubInstaller.AttemptTimeout));
+        Assert.That(admin.Calls.Select(call => call.Expiration?.Timeout), Has.All.EqualTo(PubSubAdmin.AttemptTimeout));
     }
 
     [Test]
@@ -29,7 +29,7 @@ public class PubSubInstallerTests
     {
         var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), Status(StatusCode.AlreadyExists));
 
-        await PubSubInstaller.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription").ConfigureAwait(false);
+        await PubSubAdmin.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription").ConfigureAwait(false);
 
         Assert.That(admin.Calls, Has.Count.EqualTo(2));
     }
@@ -39,10 +39,10 @@ public class PubSubInstallerTests
     {
         var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), DeadlineExceeded(), DeadlineExceeded(), Answered());
 
-        var exception = await Assert.ThrowsAsync<RpcException>(() => PubSubInstaller.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription")).ConfigureAwait(false);
+        var exception = await Assert.ThrowsAsync<RpcException>(() => PubSubAdmin.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription")).ConfigureAwait(false);
 
         Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.DeadlineExceeded));
-        Assert.That(admin.Calls, Has.Count.EqualTo(PubSubInstaller.MaxAttempts));
+        Assert.That(admin.Calls, Has.Count.EqualTo(PubSubAdmin.MaxAttempts));
     }
 
     [Test]
@@ -50,7 +50,7 @@ public class PubSubInstallerTests
     {
         var admin = new ScriptedSubscriberAdmin(Status(StatusCode.Unavailable), Answered());
 
-        var exception = await Assert.ThrowsAsync<RpcException>(() => PubSubInstaller.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription")).ConfigureAwait(false);
+        var exception = await Assert.ThrowsAsync<RpcException>(() => PubSubAdmin.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription")).ConfigureAwait(false);
 
         Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.Unavailable));
         Assert.That(admin.Calls, Has.Count.EqualTo(1));
@@ -63,7 +63,7 @@ public class PubSubInstallerTests
         cancellation.Cancel();
         var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), Answered());
 
-        var exception = await Assert.ThrowsAsync<RpcException>(() => PubSubInstaller.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription", cancellation.Token)).ConfigureAwait(false);
+        var exception = await Assert.ThrowsAsync<RpcException>(() => PubSubAdmin.CreateSubscriptionIfMissing(admin, "project", "topic", "subscription", cancellation.Token)).ConfigureAwait(false);
 
         Assert.That(exception!.StatusCode, Is.EqualTo(StatusCode.DeadlineExceeded));
         Assert.That(admin.Calls, Has.Count.EqualTo(1));
@@ -74,7 +74,7 @@ public class PubSubInstallerTests
     {
         var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), Status(StatusCode.NotFound));
 
-        await PubSubInstaller.DeleteSubscriptionIfExists(admin, "project", "subscription").ConfigureAwait(false);
+        await PubSubAdmin.DeleteSubscriptionIfExists(admin, "project", "subscription").ConfigureAwait(false);
 
         Assert.That(admin.Calls, Has.Count.EqualTo(2));
     }
@@ -85,7 +85,7 @@ public class PubSubInstallerTests
         var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), Answered());
         var subscriptionName = SubscriptionName.FromProjectSubscription("project", "subscription");
 
-        var subscription = await PubSubInstaller.GetSubscription(admin, subscriptionName).ConfigureAwait(false);
+        var subscription = await PubSubAdmin.GetSubscription(admin, subscriptionName).ConfigureAwait(false);
 
         Assert.That(subscription.SubscriptionName, Is.EqualTo(subscriptionName));
         Assert.That(admin.Calls, Has.Count.EqualTo(2));
@@ -96,7 +96,7 @@ public class PubSubInstallerTests
     {
         var admin = new ScriptedPublisherAdmin(getTopic: [], createTopic: [DeadlineExceeded(), Answered()]);
 
-        var created = await PubSubInstaller.CreateTopicIfMissing(admin, "project", "topic").ConfigureAwait(false);
+        var created = await PubSubAdmin.CreateTopicIfMissing(admin, "project", "topic").ConfigureAwait(false);
 
         Assert.That(created, Is.True);
         Assert.That(admin.Calls, Has.Count.EqualTo(2));
@@ -107,7 +107,7 @@ public class PubSubInstallerTests
     {
         var admin = new ScriptedPublisherAdmin(getTopic: [DeadlineExceeded(), Answered()], createTopic: []);
 
-        var created = await PubSubInstaller.EnsureTopicExists(admin, "project", "topic").ConfigureAwait(false);
+        var created = await PubSubAdmin.EnsureTopicExists(admin, "project", "topic").ConfigureAwait(false);
 
         Assert.That(created, Is.False);
         Assert.That(admin.Calls, Has.Count.EqualTo(2));
