@@ -844,12 +844,9 @@ public class GooglePubSubMessageReceiverTests
             }
         }
 
-        // Overrides SubscriberServiceApiClient's fixed virtual signature, whose CancellationToken
-        // parameter is not optional either.
-#pragma warning disable PS0003
-        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CancellationToken cancellationToken)
+        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CallSettings? callSettings = null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            callSettings?.CancellationToken?.ThrowIfCancellationRequested();
             ReadSubscriptionIds.Enqueue(subscription.SubscriptionId);
 
             if (MissingSubscriptionIds.ContainsKey(subscription.SubscriptionId))
@@ -907,6 +904,9 @@ public class GooglePubSubMessageReceiverTests
             return Task.CompletedTask;
         }
 
+        // Overrides SubscriberServiceApiClient's fixed virtual signatures, whose CancellationToken
+        // parameter is not optional either.
+#pragma warning disable PS0003
         public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public override Task ModifyAckDeadlineAsync(SubscriptionName subscription, IEnumerable<string> ackIds, int ackDeadlineSeconds, CancellationToken cancellationToken) => Task.CompletedTask;

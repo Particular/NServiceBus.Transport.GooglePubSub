@@ -83,7 +83,7 @@ The installer does not create queues for endpoints that this endpoint sends comm
 
 The installer skips topics and subscriptions that already exist and does not change their settings.
 
-Pub/Sub occasionally does not answer an administration request. When reading or creating a topic, or creating or deleting a subscription, gets no answer within 20 seconds, the transport sends the request again, up to three attempts in total. This applies to the installer, to the dispatcher when it creates a missing event topic, and to subscribing and unsubscribing. A request that got no answer may still have taken effect, so a retry that finds the subscription or topic already created, or the subscription already deleted, succeeds. The client library cannot retry these requests itself, because it applies one deadline to all attempts of a call.
+Pub/Sub occasionally does not answer an administration request. When reading or creating a topic, or reading, creating, or deleting a subscription, gets no answer within 20 seconds, the transport sends the request again, up to three attempts in total. This applies to the installer, to the dispatcher when it creates a missing event topic, to the receiver when it reads a subscription's settings before pulling from it, and to subscribing and unsubscribing. A request that got no answer may still have taken effect, so a retry that finds the subscription or topic already created, or the subscription already deleted, succeeds. The client library cannot retry these requests itself, because it applies one deadline to all attempts of a call.
 
 ## Subscription settings
 

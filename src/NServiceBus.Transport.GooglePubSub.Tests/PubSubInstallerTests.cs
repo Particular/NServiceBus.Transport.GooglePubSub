@@ -80,6 +80,18 @@ public class PubSubInstallerTests
     }
 
     [Test]
+    public async Task GetSubscription_UnansweredRead_Retries()
+    {
+        var admin = new ScriptedSubscriberAdmin(DeadlineExceeded(), Answered());
+        var subscriptionName = SubscriptionName.FromProjectSubscription("project", "subscription");
+
+        var subscription = await PubSubInstaller.GetSubscription(admin, subscriptionName).ConfigureAwait(false);
+
+        Assert.That(subscription.SubscriptionName, Is.EqualTo(subscriptionName));
+        Assert.That(admin.Calls, Has.Count.EqualTo(2));
+    }
+
+    [Test]
     public async Task CreateTopicIfMissing_UnansweredAttempt_Retries()
     {
         var admin = new ScriptedPublisherAdmin(getTopic: [], createTopic: [DeadlineExceeded(), Answered()]);
@@ -119,6 +131,12 @@ public class PubSubInstallerTests
         {
             Calls.Enqueue(callSettings!);
             return Task.FromResult(Respond(outcomes, request));
+        }
+
+        public override Task<Subscription> GetSubscriptionAsync(SubscriptionName subscription, CallSettings? callSettings = null)
+        {
+            Calls.Enqueue(callSettings!);
+            return Task.FromResult(Respond(outcomes, new Subscription { SubscriptionName = subscription }));
         }
 
         public override Task DeleteSubscriptionAsync(SubscriptionName subscription, CallSettings? callSettings = null)

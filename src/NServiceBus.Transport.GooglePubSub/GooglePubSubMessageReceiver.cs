@@ -186,7 +186,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         if (!retentionPolicy.IsConfigured(subscriptionId))
         {
             // Read once per subscription, because ChangeConcurrency restarts every pump.
-            var subscription = await client.GetSubscriptionAsync(subscriptionName, cancellationToken).ConfigureAwait(false);
+            var subscription = await PubSubInstaller.GetSubscription(client, subscriptionName, cancellationToken).ConfigureAwait(false);
             Configure(subscriptionId, subscription);
         }
 
