@@ -27,8 +27,8 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 |---|---|---|
 | `ProjectId` | `null` | Identifies the project containing the Pub/Sub resources; initialization discovers it when empty. |
 | `ResourceNamePrefix` | `null` | Prepended to every queue, topic, and subscription name the transport generates by default, including default event topics. Lets multiple deployments share one Pub/Sub project without colliding. Explicit `Topology.PublishTo`/`SubscribeTo` topic ids are used as given. |
-| `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. |
-| `EmulatorDetection` | `ProductionOnly` | Always connects to the real service, ignoring `PUBSUB_EMULATOR_HOST`. Set to `EmulatorOrProduction` or `EmulatorOnly` to use the emulator. With `EmulatorOrProduction`, the transport logs a warning at startup whenever `PUBSUB_EMULATOR_HOST` is set, because the variable alone then sends every call to an unauthenticated, unencrypted endpoint. With `EmulatorOnly`, it logs the emulator host as information. |
+| `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. The emulator does not use it; see [Emulator detection](#emulator-detection). |
+| `EmulatorDetection` | `ProductionOnly` | Selects Google Cloud Pub/Sub or the Pub/Sub emulator. See [Emulator detection](#emulator-detection). |
 | `PublishBatchMaxMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
 | `PublishBatchMaxBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
 | `PublishBatchDelay` | `null` | Sets the time before a partial publish batch is flushed; `null` uses the SDK default. |
@@ -36,6 +36,21 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 | `TimeToWaitBeforeTriggeringCircuitBreaker` | `null` (2 minutes) | How long a subscription's StreamingPull connection tolerates sustained trouble before the transport takes the drastic action for that kind of subscription: a critical error for the endpoint's own queue, or for an event subscription failing for any other reason than having been deleted; the grace period before retiring the pump for an event subscription whose native subscription was deleted. Must be greater than zero. See [Stop and deregister a pump whose event subscription was deleted](decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md). |
 
 `Topology` remains a code-based configuration API on the transport. The [client-construction decision](decisions/2026-10-11-client-construction.md) explains why the transport owns clients and resolves credentials through dependency injection (DI).
+
+### Emulator detection
+
+The transport passes `EmulatorDetection` to every Google client builder. The builder reads the address of the [Pub/Sub emulator](https://docs.cloud.google.com/pubsub/docs/emulator) from the `PUBSUB_EMULATOR_HOST` environment variable and applies Google's [`EmulatorDetection`](https://docs.cloud.google.com/dotnet/docs/reference/Google.Api.Gax/latest/Google.Api.Gax.EmulatorDetection) rules:
+
+| Value | `PUBSUB_EMULATOR_HOST` is set | `PUBSUB_EMULATOR_HOST` is not set |
+|---|---|---|
+| `ProductionOnly` | Throws. | Connects to Google Cloud Pub/Sub. |
+| `EmulatorOnly` | Connects to the emulator. Throws when `ServiceEndpoint` is set, or when a `ChannelCredentials`, `ICredential`, or `GoogleCredential` is registered in DI. | Throws. |
+| `EmulatorOrProduction` | Connects to the emulator, and ignores `ServiceEndpoint` and registered credentials. | Connects to Google Cloud Pub/Sub. |
+| `None` | Connects to Google Cloud Pub/Sub, and ignores the variable. | Connects to Google Cloud Pub/Sub. |
+
+A throw is an `InvalidOperationException` from the client builder. Its message names the variable or the builder property that conflicts, such as `Endpoint` for `ServiceEndpoint`. It occurs when the transport builds a client, not when the options are set.
+
+When the transport uses the emulator, it logs that at startup. With `EmulatorOnly`, it logs the emulator host as information. With `EmulatorOrProduction`, it logs a warning, because the variable alone then sends every call to an unauthenticated, unencrypted endpoint. With `ProductionOnly` and `None`, it logs nothing about the emulator.
 
 ## Configuration lifecycle
 
@@ -92,7 +107,7 @@ A service endpoint is a network address (host:port) that a gRPC client connects 
 | **gRPC adapter** | Which underlying gRPC implementation builds the connection | `builder.GrpcAdapter`; see [Credentials and client customization](#credentials-and-client-customization) below |
 | **Channel** | The live network connection(s) to the service endpoint, built by the chosen adapter using those credentials. Multiplexes many concurrent RPC calls | `ChannelBase` / `Grpc.Net.Client.GrpcChannel`; tracked via `builder.LastCreatedChannel` and `PubSubClientFactory.ownedAdminChannels` for the clients this factory owns |
 | **Client** | The generated, strongly-typed API surface that issues RPCs over a channel | `PublisherServiceApiClient` / `SubscriberServiceApiClient` (topic/subscription **administration**); `PublisherClient` (**publish**); `SubscriberServiceApiClient` (**receive**) |
-| **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection` (default `ProductionOnly`; set to `EmulatorOrProduction` or `EmulatorOnly` to check `PUBSUB_EMULATOR_HOST`) |
+| **Emulator detection** | Short-circuits all of the above when the local Pub/Sub emulator is in use | `EmulatorDetection`; see [Emulator detection](#emulator-detection) |
 
 A `ClientBuilderBase<TClient>` is what ties these inputs together. Given a service endpoint, a gRPC adapter, credentials, and the emulator-detection policy, building it produces both a channel (the live connection) and a client (the typed wrapper bound to that channel):
 

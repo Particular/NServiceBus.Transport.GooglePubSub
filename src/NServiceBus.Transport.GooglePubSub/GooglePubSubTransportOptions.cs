@@ -104,21 +104,36 @@ public sealed class GooglePubSubTransportOptions
     /// or a regional endpoint.
     /// </summary>
     /// <remarks>
-    /// <see cref="EmulatorDetection"/> takes precedence when the <c>PUBSUB_EMULATOR_HOST</c>
-    /// environment variable is set, regardless of this property.
+    /// The emulator does not use this property. With <see cref="EmulatorDetection.EmulatorOnly"/>, a value
+    /// makes the transport throw an <see cref="InvalidOperationException"/> when it creates a Pub/Sub client.
+    /// With <see cref="EmulatorDetection.EmulatorOrProduction"/>, the transport ignores the value while the
+    /// <c>PUBSUB_EMULATOR_HOST</c> environment variable is set.
     /// </remarks>
     public string? ServiceEndpoint { get; set; }
 
     /// <summary>
-    /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default is
-    /// <see cref="EmulatorDetection.ProductionOnly"/>, which always connects to the real service and
-    /// ignores <c>PUBSUB_EMULATOR_HOST</c>. Set this to <see cref="EmulatorDetection.EmulatorOrProduction"/>
-    /// or <see cref="EmulatorDetection.EmulatorOnly"/> to use the emulator for local development or
-    /// testing. With <see cref="EmulatorDetection.EmulatorOrProduction"/>, the transport logs a warning
-    /// at startup whenever <c>PUBSUB_EMULATOR_HOST</c> is set, because the variable alone then sends every
-    /// call to an unauthenticated, unencrypted endpoint. With <see cref="EmulatorDetection.EmulatorOnly"/>,
-    /// it logs the emulator host at the information level.
+    /// Controls whether the transport connects to Google Cloud Pub/Sub or to the Pub/Sub emulator. The
+    /// <c>PUBSUB_EMULATOR_HOST</c> environment variable holds the address of the emulator. The default is
+    /// <see cref="EmulatorDetection.ProductionOnly"/>.
     /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item><see cref="EmulatorDetection.ProductionOnly"/> connects to Google Cloud Pub/Sub. When
+    /// <c>PUBSUB_EMULATOR_HOST</c> is set, the transport throws an <see cref="InvalidOperationException"/>
+    /// when it creates a Pub/Sub client.</item>
+    /// <item><see cref="EmulatorDetection.EmulatorOnly"/> connects to the emulator and logs the emulator
+    /// host at the information level. The transport throws an <see cref="InvalidOperationException"/> when
+    /// it creates a Pub/Sub client if <c>PUBSUB_EMULATOR_HOST</c> is not set, if <see cref="ServiceEndpoint"/>
+    /// is set, or if a credential is registered in dependency injection.</item>
+    /// <item><see cref="EmulatorDetection.EmulatorOrProduction"/> connects to the emulator when
+    /// <c>PUBSUB_EMULATOR_HOST</c> is set, and to Google Cloud Pub/Sub otherwise. While the variable is set,
+    /// the transport ignores <see cref="ServiceEndpoint"/> and registered credentials, and logs a warning at
+    /// startup, because the variable alone then sends every call to an unauthenticated, unencrypted
+    /// endpoint.</item>
+    /// <item><see cref="EmulatorDetection.None"/> connects to Google Cloud Pub/Sub and ignores
+    /// <c>PUBSUB_EMULATOR_HOST</c>.</item>
+    /// </list>
+    /// </remarks>
     public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.ProductionOnly;
 
     /// <summary>
