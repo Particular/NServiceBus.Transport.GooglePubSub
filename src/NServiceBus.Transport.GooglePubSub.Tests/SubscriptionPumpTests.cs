@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -84,6 +85,53 @@ public class SubscriptionPumpTests
         await WaitUntil(() => client.Acknowledged.Any(ackIds => ackIds.Contains("ack-1")), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
 
         await pump.Stop().ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Acknowledge_ReceivesResponseDateHeader_RecordsItOnServerClockOffset()
+    {
+        var time = new FakeTimeProvider();
+        time.SetUtcNow(new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero));
+        var serverTime = time.GetUtcNow() - TimeSpan.FromSeconds(4);
+        var serverClockOffset = new ServerClockOffset(time);
+        var client = new FakeSubscriberServiceApiClient { ResponseDateHeader = serverTime.ToString("r", CultureInfo.InvariantCulture) };
+        var stream = client.EnqueueStream();
+        var messageProcessed = new TaskCompletionSource();
+        var processor = new MessageProcessor(
+            "input",
+            (_, _) =>
+            {
+                messageProcessed.TrySetResult();
+                return Task.CompletedTask;
+            },
+            (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
+            (_, _, _) => { },
+            NullLogger.Instance,
+            UnexpectedErrorQueue.Instance);
+        var pump = CreatePump(client, maxConcurrency: 1, processor, timeProvider: time, serverClockOffset: serverClockOffset);
+
+        pump.Start();
+        await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await stream.Responses.Writer.WriteAsync(new StreamingPullResponse
+        {
+            ReceivedMessages =
+            {
+                new ReceivedMessage
+                {
+                    AckId = "ack-1",
+                    Message = new PubsubMessage { MessageId = "message-1", Data = ByteString.CopyFromUtf8("payload") }
+                }
+            }
+        }).ConfigureAwait(false);
+
+        await messageProcessed.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await WaitUntil(() => client.Acknowledged.Any(ackIds => ackIds.Contains("ack-1")), TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+
+        await pump.Stop().ConfigureAwait(false);
+
+        Assert.That(serverClockOffset.GetCorrectedUtcNow(), Is.EqualTo(serverTime + TimeSpan.FromMilliseconds(500)),
+            "The pump's Acknowledge call carried the fake's response date header, so ServerClockOffset measured the drift from it.");
     }
 
     [Test]
@@ -894,7 +942,7 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null) =>
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null, ServerClockOffset? serverClockOffset = null) =>
         new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
@@ -903,7 +951,8 @@ public class SubscriptionPumpTests
             criticalErrorThreshold: criticalErrorThreshold,
             keepAliveInterval: keepAliveInterval,
             subscriptionDeleted: subscriptionDeleted,
-            timeProvider: timeProvider);
+            timeProvider: timeProvider,
+            serverClockOffset: serverClockOffset);
 
     sealed class FakeStream
     {
@@ -1046,11 +1095,10 @@ public class SubscriptionPumpTests
             return new FakeStreamingPullStream(fakeStream);
         }
 
-        // Overrides SubscriberServiceApiClient's fixed virtual signature, whose CancellationToken
-        // parameter is not optional either.
-#pragma warning disable PS0003
-        public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CancellationToken cancellationToken)
+        public override Task AcknowledgeAsync(SubscriptionName subscription, IEnumerable<string> ackIds, CallSettings callSettings)
         {
+            RaiseResponseMetadata(callSettings);
+
             IReadOnlyList<string> ackIdList = [.. ackIds];
             if (FailAcknowledgements > 0)
             {
@@ -1067,8 +1115,10 @@ public class SubscriptionPumpTests
             return Task.CompletedTask;
         }
 
-        public override async Task ModifyAckDeadlineAsync(SubscriptionName subscription, IEnumerable<string> ackIds, int ackDeadlineSeconds, CancellationToken cancellationToken)
+        public override async Task ModifyAckDeadlineAsync(SubscriptionName subscription, IEnumerable<string> ackIds, int ackDeadlineSeconds, CallSettings callSettings)
         {
+            RaiseResponseMetadata(callSettings);
+
             IReadOnlyList<string> ackIdList = [.. ackIds];
             if (ModifyingAckDeadline is not null)
             {
@@ -1077,6 +1127,24 @@ public class SubscriptionPumpTests
 
             ModifiedDeadlines.Add((ackIdList, ackDeadlineSeconds));
         }
-#pragma warning restore PS0003
+
+        // Simulates the "date" response header that the real service sends and ServerClockOffset reads.
+        public string? ResponseDateHeader { get; set; }
+
+        void RaiseResponseMetadata(CallSettings callSettings)
+        {
+            if (callSettings.ResponseMetadataHandler is null)
+            {
+                return;
+            }
+
+            var metadata = new Metadata();
+            if (ResponseDateHeader is { } date)
+            {
+                metadata.Add("date", date);
+            }
+
+            callSettings.ResponseMetadataHandler(metadata);
+        }
     }
 }

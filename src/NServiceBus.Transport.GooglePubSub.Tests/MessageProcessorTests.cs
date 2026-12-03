@@ -2,12 +2,14 @@ namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Cloud.PubSub.V1;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
+using Grpc.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using NServiceBus.Faults;
 using NUnit.Framework;
@@ -386,6 +388,36 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public async Task Process_LocalClockAheadButServerClockOffsetCorrectsIt_ProcessesNormally()
+    {
+        var handlerInvocations = 0;
+        handler = _ =>
+        {
+            handlerInvocations++;
+            return Task.CompletedTask;
+        };
+
+        // The local clock runs 2 seconds ahead of Pub/Sub's. Without correction, a message published
+        // at this moment would already look 2 seconds old, past its 1-second TimeToBeReceived.
+        var clock = new FixedTimeProvider(Published + TimeSpan.FromSeconds(2));
+        var serverClockOffset = new ServerClockOffset(clock);
+        serverClockOffset.Record(new Metadata { { "date", Published.ToString("r", CultureInfo.InvariantCulture) } });
+
+        var processor = CreateProcessor(clock, serverClockOffset: serverClockOffset);
+        var message = Message();
+        message.PublishTime = Timestamp.FromDateTimeOffset(Published);
+        message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromSeconds(1).ToString("c");
+
+        var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome, Is.EqualTo(ProcessingOutcome.Ack));
+            Assert.That(handlerInvocations, Is.EqualTo(1), "Corrected for the measured 2-second drift, the message has not expired.");
+        });
+    }
+
+    [Test]
     public async Task Process_TimeToBeReceivedWithoutPublishTime_ProcessesNormally()
     {
         var handlerInvocations = 0;
@@ -651,7 +683,7 @@ public class MessageProcessorTests
         }
     };
 
-    MessageProcessor CreateProcessor(TimeProvider? timeProvider = null, ManualErrorQueueMove? errorQueue = null) =>
+    MessageProcessor CreateProcessor(TimeProvider? timeProvider = null, ManualErrorQueueMove? errorQueue = null, ServerClockOffset? serverClockOffset = null) =>
         new(
             "input",
             (context, _) => handler(context),
@@ -663,7 +695,8 @@ public class MessageProcessorTests
             (_, _, _) => Assert.Fail("Critical error raised"),
             NullLogger.Instance,
             errorQueue ?? UnexpectedErrorQueue.Instance,
-            timeProvider: timeProvider);
+            timeProvider: timeProvider,
+            serverClockOffset: serverClockOffset);
 
     sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {

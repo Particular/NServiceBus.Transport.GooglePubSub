@@ -48,6 +48,7 @@ sealed partial class SubscriptionPump
     readonly TimeProvider timeProvider;
     readonly Action<string, CancellationToken>? subscriptionDeleted;
     readonly TimeSpan subscriptionNotFoundGracePeriod;
+    readonly Action<Metadata>? recordServerClock;
 
     // Set on the first consecutive NotFound, cleared as soon as a delivery succeeds or a different
     // failure occurs. Lets a subscription recreated under the same ID - for example by
@@ -74,7 +75,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, ServerClockOffset? serverClockOffset = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -85,12 +86,19 @@ sealed partial class SubscriptionPump
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
         this.subscriptionDeleted = subscriptionDeleted;
+        recordServerClock = serverClockOffset is null ? null : serverClockOffset.Record;
         silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         // Shares the circuit breaker's threshold
         subscriptionNotFoundGracePeriod = criticalErrorThreshold ?? ConnectionCircuitBreaker.DefaultThreshold;
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
     }
+
+    // See docs/decisions/2026-10-30-time-to-be-received.md.
+    CallSettings CallSettingsFor(CancellationToken cancellationToken) =>
+        recordServerClock is null
+            ? CallSettings.FromCancellationToken(cancellationToken)
+            : CallSettings.FromCancellationToken(cancellationToken).WithResponseMetadataHandler(recordServerClock);
 
     public void Start()
     {
@@ -402,7 +410,7 @@ sealed partial class SubscriptionPump
         {
             if (outcome.Result == ProcessingResult.Ack)
             {
-                await client.AcknowledgeAsync(subscriptionName, [ackId], cancellationToken).ConfigureAwait(false);
+                await client.AcknowledgeAsync(subscriptionName, [ackId], CallSettingsFor(cancellationToken)).ConfigureAwait(false);
                 return true;
             }
 
@@ -415,7 +423,7 @@ sealed partial class SubscriptionPump
             }
 
             await runningRenewal.ConfigureAwait(false);
-            await client.ModifyAckDeadlineAsync(subscriptionName, [ackId], outcome.AckDeadlineSeconds, cancellationToken).ConfigureAwait(false);
+            await client.ModifyAckDeadlineAsync(subscriptionName, [ackId], outcome.AckDeadlineSeconds, CallSettingsFor(cancellationToken)).ConfigureAwait(false);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -485,7 +493,7 @@ sealed partial class SubscriptionPump
         {
             try
             {
-                await client.ModifyAckDeadlineAsync(subscriptionName, batch, LeaseExtensionSeconds, cancellationToken).ConfigureAwait(false);
+                await client.ModifyAckDeadlineAsync(subscriptionName, batch, LeaseExtensionSeconds, CallSettingsFor(cancellationToken)).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsCancellation(ex, cancellationToken))
             {
