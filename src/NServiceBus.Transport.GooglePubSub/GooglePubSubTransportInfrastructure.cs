@@ -46,7 +46,7 @@ sealed partial class GooglePubSubTransportInfrastructure : TransportInfrastructu
 
         // Under EmulatorOrProduction, a stray PUBSUB_EMULATOR_HOST silently sends every call to an
         // unauthenticated, unencrypted endpoint, so it warns. EmulatorOnly cannot switch silently.
-        if (settings.EmulatorDetection != EmulatorDetection.ProductionOnly
+        if (settings.EmulatorDetection is EmulatorDetection.EmulatorOnly or EmulatorDetection.EmulatorOrProduction
             && Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST") is { Length: > 0 } emulatorHost)
         {
             var logger = loggerFactory.CreateLogger<GooglePubSubTransportInfrastructure>();
