@@ -21,9 +21,6 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly ManualErrorQueueMove errorQueueMove;
     readonly GooglePubSubSubscriptionManager? subscriptionManager;
 
-    // Shared by all pumps, because clock drift belongs to the machine rather than to one subscription.
-    readonly ServerClockOffset serverClockOffset = new(TimeProvider.System);
-
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
     // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
     // All of them feed the same onMessage/onError delegates below. Lazy<Task<...>>, same pattern as
@@ -72,7 +69,8 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     {
         this.limitations = limitations;
         concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, errorQueueMove, retentionPolicy, TimeProvider.System, deadLetterPolicy, serverClockOffset);
+        // One offset for every pump, because clock drift belongs to the machine rather than to one subscription.
+        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, errorQueueMove, new ServerClockOffset(TimeProvider.System), retentionPolicy, deadLetterPolicy);
 
         if (subscriptionManager is null)
         {
@@ -199,7 +197,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         Action<string, CancellationToken>? subscriptionDeleted = subscriptionId == ReceiveAddress
             ? null
             : (id, ct) => { _ = StopSubscriptionPump(id, ct); };
-        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, settings.TimeToWaitBeforeTriggeringCircuitBreaker, subscriptionDeleted: subscriptionDeleted, serverClockOffset: serverClockOffset);
+        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, settings.TimeToWaitBeforeTriggeringCircuitBreaker, subscriptionDeleted: subscriptionDeleted);
         pump.Start();
 
         return pump;

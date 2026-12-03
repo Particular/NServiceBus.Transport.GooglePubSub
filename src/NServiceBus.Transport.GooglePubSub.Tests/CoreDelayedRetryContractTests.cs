@@ -542,7 +542,7 @@ public class CoreDelayedRetryContractTests
 
         public Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
         {
-            processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, NullLogger.Instance, ErrorQueue!, RetentionPolicy, deadLetterPolicy: DeadLetterPolicy);
+            processor = TestMessageProcessor.Create(ReceiveAddress, onMessage, onError, criticalErrorAction, NullLogger.Instance, ErrorQueue!, RetentionPolicy, deadLetterPolicy: DeadLetterPolicy);
             return Task.CompletedTask;
         }
 

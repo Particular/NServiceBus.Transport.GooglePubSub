@@ -115,7 +115,7 @@ public class SubscriptionRetentionPolicyTests
 
         var criticalErrors = 0;
         Dictionary<string, string>? redeliveredHeaders = null;
-        var processor = new MessageProcessor("input",
+        var processor = TestMessageProcessor.Create("input",
             (context, _) =>
             {
                 if (redeliveredHeaders is not null)

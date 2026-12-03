@@ -48,7 +48,7 @@ sealed partial class SubscriptionPump
     readonly TimeProvider timeProvider;
     readonly Action<string, CancellationToken>? subscriptionDeleted;
     readonly TimeSpan subscriptionNotFoundGracePeriod;
-    readonly Action<Metadata>? recordServerClock;
+    readonly Action<Metadata> recordServerClock;
 
     // Set on the first consecutive NotFound, cleared as soon as a delivery succeeds or a different
     // failure occurs. Lets a subscription recreated under the same ID - for example by
@@ -75,7 +75,7 @@ sealed partial class SubscriptionPump
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, ServerClockOffset? serverClockOffset = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -86,7 +86,7 @@ sealed partial class SubscriptionPump
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
         this.subscriptionDeleted = subscriptionDeleted;
-        recordServerClock = serverClockOffset is null ? null : serverClockOffset.Record;
+        recordServerClock = processor.ServerClockOffset.Record;
         silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         // Shares the circuit breaker's threshold
@@ -96,9 +96,7 @@ sealed partial class SubscriptionPump
 
     // See docs/decisions/2026-10-30-time-to-be-received.md.
     CallSettings CallSettingsFor(CancellationToken cancellationToken) =>
-        recordServerClock is null
-            ? CallSettings.FromCancellationToken(cancellationToken)
-            : CallSettings.FromCancellationToken(cancellationToken).WithResponseMetadataHandler(recordServerClock);
+        CallSettings.FromCancellationToken(cancellationToken).WithResponseMetadataHandler(recordServerClock);
 
     public void Start()
     {
