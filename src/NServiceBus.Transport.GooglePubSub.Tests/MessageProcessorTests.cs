@@ -428,6 +428,7 @@ public class MessageProcessorTests
         };
         var processor = CreateProcessor();
         var message = Message();
+        message.PublishTime = null;
         message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromSeconds(1).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
@@ -716,10 +717,12 @@ public class MessageProcessorTests
         return ErrorHandleResult.Handled;
     };
 
+    // Published now, so subscription retention leaves room for a delayed retry.
     static PubsubMessage Message() => new()
     {
         MessageId = "native-id",
         Data = ByteString.CopyFromUtf8("{}"),
-        Attributes = { ["custom"] = "original" }
+        Attributes = { ["custom"] = "original" },
+        PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow)
     };
 }

@@ -14,7 +14,7 @@ using NServiceBus.Transport;
 /// <summary>
 /// Runs the NServiceBus pipeline for one received message and decides how the pump completes it.
 /// </summary>
-sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, ManualErrorQueueMove errorQueue, ServerClockOffset serverClockOffset, SubscriptionRetentionPolicy? retentionPolicy = null, SubscriptionDeadLetterPolicy? deadLetterPolicy = null)
+sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnError onError, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, ManualErrorQueueMove errorQueue, ServerClockOffset serverClockOffset, SubscriptionRetentionPolicy retentionPolicy, SubscriptionDeadLetterPolicy deadLetterPolicy)
 {
     // In-memory failure counting in an LRU cache, same approach as the SQS and RabbitMQ transports.
     // TODO look at alternatives (delivery_attempt + dead-letter topic) as it's imprecise when scaled out across instances.
@@ -43,7 +43,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             return ProcessingOutcome.Ack;
         }
 
-        var lastDelivery = deadLetterPolicy?.ForDelivery(subscriptionId, deliveryAttempt);
+        var lastDelivery = deadLetterPolicy.ForDelivery(subscriptionId, deliveryAttempt);
 
         Dictionary<string, string> receivedHeaders;
         ReadOnlyMemory<byte> body;
@@ -71,10 +71,7 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 
         var headers = new Dictionary<string, string>(receivedHeaders);
         var transportTransaction = new TransportTransaction();
-        if (retentionPolicy is not null)
-        {
-            transportTransaction.Set(retentionPolicy.ForMessage(subscriptionId, message));
-        }
+        transportTransaction.Set(retentionPolicy.ForMessage(subscriptionId, message));
 
         if (lastDelivery is not null)
         {
@@ -106,13 +103,12 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
 
                 //satellite recoverability bypasses the pipeline, so it must handle the last delivery itself. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
                 if (lastDelivery is not null
-                    && await deadLetterPolicy!.MoveToErrorIfRetryRequested(errorContext, result, lastDelivery, cancellationToken).ConfigureAwait(false))
+                    && await deadLetterPolicy.MoveToErrorIfRetryRequested(errorContext, result, lastDelivery, cancellationToken).ConfigureAwait(false))
                 {
                     transportTransaction.Remove<PendingDelayedRetry>();
                     result = ErrorHandleResult.Handled;
                 }
                 else if (result == ErrorHandleResult.Handled
-                    && retentionPolicy is not null
                     && transportTransaction.TryGet(out PendingDelayedRetry? pending)
                     && await retentionPolicy.MoveToErrorIfRetryCannotBeScheduled(errorContext, pending, cancellationToken).ConfigureAwait(false))
                 {

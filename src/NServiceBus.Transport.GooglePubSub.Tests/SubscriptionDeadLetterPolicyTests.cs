@@ -282,11 +282,13 @@ public class SubscriptionDeadLetterPolicyTests
         }
     };
 
+    // Published now, so subscription retention leaves room for a delayed retry.
     static PubsubMessage Message() => new()
     {
         MessageId = "native-id",
         Data = ByteString.CopyFromUtf8("original body"),
-        Attributes = { ["custom"] = "original" }
+        Attributes = { ["custom"] = "original" },
+        PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow)
     };
 
     sealed class RecordingDispatcher : IMessageDispatcher
