@@ -810,7 +810,7 @@ public class SubscriptionPumpTests
             NullLogger.Instance,
             UnexpectedErrorQueue.Instance);
         using var limiter = new SemaphoreSlim(0, 1);
-        var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, (_, _, _) => { }, NullLogger.Instance);
+        var pump = CreatePump(client, maxConcurrency: 1, processor, concurrencyLimiter: limiter);
 
         pump.Start();
         await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -943,16 +943,16 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null) =>
-        new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null, SemaphoreSlim? concurrencyLimiter = null) =>
+        new(client, TestSubscription, maxConcurrency, concurrencyLimiter ?? new SemaphoreSlim(maxConcurrency, maxConcurrency),
             processor ?? TestMessageProcessor.Create("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
-            maxLeaseDuration: maxLeaseDuration,
-            criticalErrorThreshold: criticalErrorThreshold,
-            keepAliveInterval: keepAliveInterval,
-            subscriptionDeleted: subscriptionDeleted,
-            timeProvider: timeProvider);
+            timeProvider ?? TimeProvider.System,
+            maxLeaseDuration ?? SubscriptionPump.DefaultMaxLeaseDuration,
+            criticalErrorThreshold ?? SubscriptionPump.DefaultCriticalErrorThreshold,
+            keepAliveInterval ?? SubscriptionPump.DefaultKeepAliveInterval,
+            subscriptionDeleted);
 
     sealed class FakeStream
     {
