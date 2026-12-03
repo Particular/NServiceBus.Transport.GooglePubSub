@@ -202,7 +202,7 @@ public class SubscriptionDeadLetterPolicyTests
         var dispatcher = new RecordingDispatcher();
         var policy = CreatePolicy(new CapturingLogger(), dispatcher: dispatcher);
         policy.Configure("input", WithDeadLetterPolicy(5));
-        var processor = new MessageProcessor("input",
+        var processor = TestMessageProcessor.Create("input",
             (_, _) => throw new InvalidOperationException("Handler failed"),
             (_, _) => Task.FromResult(ErrorHandleResult.Handled),
             (_, _, _) => Assert.Fail("Critical error raised"),
@@ -226,7 +226,7 @@ public class SubscriptionDeadLetterPolicyTests
         var policy = CreatePolicy(new CapturingLogger(), dispatcher: dispatcher);
         policy.Configure("input", WithDeadLetterPolicy(5));
         var criticalErrors = 0;
-        var processor = new MessageProcessor("input",
+        var processor = TestMessageProcessor.Create("input",
             (_, _) => throw new InvalidOperationException("Handler failed"),
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => criticalErrors++,
@@ -244,7 +244,7 @@ public class SubscriptionDeadLetterPolicyTests
     }
 
     static MessageProcessor CreateSatelliteProcessor(SubscriptionDeadLetterPolicy policy, CapturingLogger logger, bool delayedRetry) =>
-        new("input",
+        TestMessageProcessor.Create("input",
             (_, _) => throw new InvalidOperationException("Handler failed"),
             (context, _) =>
             {
@@ -282,11 +282,13 @@ public class SubscriptionDeadLetterPolicyTests
         }
     };
 
+    // Published now, so subscription retention leaves room for a delayed retry.
     static PubsubMessage Message() => new()
     {
         MessageId = "native-id",
         Data = ByteString.CopyFromUtf8("original body"),
-        Attributes = { ["custom"] = "original" }
+        Attributes = { ["custom"] = "original" },
+        PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow)
     };
 
     sealed class RecordingDispatcher : IMessageDispatcher

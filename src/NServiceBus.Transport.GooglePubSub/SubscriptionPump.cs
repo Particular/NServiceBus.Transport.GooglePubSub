@@ -3,6 +3,7 @@ namespace NServiceBus.Transport.GooglePubSub;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -22,15 +23,20 @@ sealed partial class SubscriptionPump
     // extended at the first tick after it arrives, then again every LeaseRenewalMargin.
     static readonly TimeSpan LeaseRenewalInterval = TimeSpan.FromSeconds(5);
     static readonly TimeSpan LeaseRenewalMargin = TimeSpan.FromSeconds(30);
-    static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
+    internal static readonly TimeSpan DefaultMaxLeaseDuration = TimeSpan.FromMinutes(60);
     static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(30);
 
     // Both match Google's SubscriberClient. See docs/decisions/2026-10-20-streaming-pull.md.
-    static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(30);
     static readonly TimeSpan KeepAliveResponseTimeout = TimeSpan.FromSeconds(15);
     const long KeepAliveProtocolVersion = 1;
     const int LeaseExtensionSeconds = 60;
     const int MaxAckIdsPerRequest = 1000;
+
+    // Deliberately chosen, not measured against a specific incident: long enough that a brief
+    // reconnect storm does not raise a critical error, short enough that a subscription that is
+    // never coming back - deleted, missing permission - is not silently invisible for long.
+    internal static readonly TimeSpan DefaultCriticalErrorThreshold = TimeSpan.FromMinutes(2);
 
     // A message in a delayed retry counts toward the stream's limit until its deadline expires, so the
     // limit leaves room above the concurrency limit. See docs/decisions/2026-10-15-delayed-retries-ack-deadline.md.
@@ -48,7 +54,7 @@ sealed partial class SubscriptionPump
     readonly TimeProvider timeProvider;
     readonly Action<string, CancellationToken>? subscriptionDeleted;
     readonly TimeSpan subscriptionNotFoundGracePeriod;
-    readonly Action<Metadata>? recordServerClock;
+    readonly Action<Metadata> recordServerClock;
 
     // Set on the first consecutive NotFound, cleared as soon as a delivery succeeds or a different
     // failure occurs. Lets a subscription recreated under the same ID - for example by
@@ -70,12 +76,12 @@ sealed partial class SubscriptionPump
     readonly CancellationTokenSource pullCancellation = new();
     readonly CancellationTokenSource processingCancellation = new();
     readonly CancellationTokenSource leaseRenewalCancellation = new();
-    Task? pullLoop;
-    Task? leaseRenewalLoop;
+    Task pullLoop = Task.CompletedTask;
+    Task leaseRenewalLoop = Task.CompletedTask;
     Task currentRenewal = Task.CompletedTask;
     long processingTaskSequence;
 
-    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeSpan? maxLeaseDuration = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, ServerClockOffset? serverClockOffset = null)
+    public SubscriptionPump(SubscriberServiceApiClient client, SubscriptionName subscriptionName, int maxConcurrency, SemaphoreSlim concurrencyLimiter, MessageProcessor processor, Action<string, Exception, CancellationToken> criticalErrorAction, ILogger logger, TimeProvider timeProvider, TimeSpan maxLeaseDuration, TimeSpan criticalErrorThreshold, TimeSpan keepAliveInterval, Action<string, CancellationToken>? subscriptionDeleted)
     {
         this.client = client;
         this.subscriptionName = subscriptionName;
@@ -83,22 +89,20 @@ sealed partial class SubscriptionPump
         this.concurrencyLimiter = concurrencyLimiter;
         this.processor = processor;
         this.logger = logger;
-        this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
-        this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
+        this.maxLeaseDuration = maxLeaseDuration;
+        this.keepAliveInterval = keepAliveInterval;
         this.subscriptionDeleted = subscriptionDeleted;
-        recordServerClock = serverClockOffset is null ? null : serverClockOffset.Record;
+        recordServerClock = processor.ServerClockOffset.Record;
         silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
-        this.timeProvider = timeProvider ?? TimeProvider.System;
+        this.timeProvider = timeProvider;
         // Shares the circuit breaker's threshold
-        subscriptionNotFoundGracePeriod = criticalErrorThreshold ?? ConnectionCircuitBreaker.DefaultThreshold;
-        circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
+        subscriptionNotFoundGracePeriod = criticalErrorThreshold;
+        circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, timeProvider, criticalErrorThreshold);
     }
 
     // See docs/decisions/2026-10-30-time-to-be-received.md.
     CallSettings CallSettingsFor(CancellationToken cancellationToken) =>
-        recordServerClock is null
-            ? CallSettings.FromCancellationToken(cancellationToken)
-            : CallSettings.FromCancellationToken(cancellationToken).WithResponseMetadataHandler(recordServerClock);
+        CallSettings.FromCancellationToken(cancellationToken).WithResponseMetadataHandler(recordServerClock);
 
     public void Start()
     {
@@ -111,10 +115,7 @@ sealed partial class SubscriptionPump
         try
         {
             await pullCancellation.CancelAsync().ConfigureAwait(false);
-            if (pullLoop is not null)
-            {
-                await pullLoop.ConfigureAwait(false);
-            }
+            await pullLoop.ConfigureAwait(false);
         }
         finally
         {
@@ -126,10 +127,7 @@ sealed partial class SubscriptionPump
             }
 
             await leaseRenewalCancellation.CancelAsync().ConfigureAwait(false);
-            if (leaseRenewalLoop is not null)
-            {
-                await leaseRenewalLoop.ConfigureAwait(false);
-            }
+            await leaseRenewalLoop.ConfigureAwait(false);
 
             pullCancellation.Dispose();
             processingCancellation.Dispose();
@@ -189,8 +187,7 @@ sealed partial class SubscriptionPump
                 if (timeProvider.GetUtcNow() - subscriptionNotFoundSince >= subscriptionNotFoundGracePeriod)
                 {
                     LogEventSubscriptionDeleted(logger, ex, subscriptionName.SubscriptionId);
-                    // IsDeletedSubscriptionFailure matched, so this is never null here.
-                    subscriptionDeleted!(subscriptionName.SubscriptionId, CancellationToken.None);
+                    subscriptionDeleted(subscriptionName.SubscriptionId, CancellationToken.None);
                     return;
                 }
 
@@ -530,6 +527,7 @@ sealed partial class SubscriptionPump
     // NotFound only gets the grace-period treatment when there is somewhere to report it:
     // subscriptionDeleted is null for the main queue's own pump, which has no such benign
     // explanation and keeps treating NotFound as unrecoverable.
+    [MemberNotNullWhen(true, nameof(subscriptionDeleted))]
     bool IsDeletedSubscriptionFailure(Exception failure) =>
         subscriptionDeleted is not null && IsDeletedSubscription(failure);
 
@@ -560,14 +558,8 @@ sealed partial class SubscriptionPump
 
     // Arms on the first failed attempt, including one that went silent; Reset disarms it. Raises the
     // critical error at most once per outage, once armed for Threshold without a healthy stream.
-    sealed class ConnectionCircuitBreaker(string subscriptionId, Action<string, Exception, CancellationToken> criticalErrorAction, TimeProvider timeProvider, TimeSpan? threshold = null)
+    sealed class ConnectionCircuitBreaker(string subscriptionId, Action<string, Exception, CancellationToken> criticalErrorAction, TimeProvider timeProvider, TimeSpan threshold)
     {
-        // Deliberately chosen, not measured against a specific incident: long enough that a brief
-        // reconnect storm does not raise a critical error, short enough that a subscription that is
-        // never coming back - deleted, missing permission - is not silently invisible for long.
-        internal static readonly TimeSpan DefaultThreshold = TimeSpan.FromMinutes(2);
-
-        readonly TimeSpan threshold = threshold ?? DefaultThreshold;
         DateTimeOffset? unhealthySince;
         bool criticalErrorRaised;
 

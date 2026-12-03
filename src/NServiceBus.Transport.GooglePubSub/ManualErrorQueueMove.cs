@@ -24,7 +24,7 @@ sealed class ManualErrorQueueMove(string errorQueue, IMessageDispatcher dispatch
         var headers = new Dictionary<string, string>(context.Headers)
         {
             [FaultsHeaderKeys.FailedQ] = context.ReceiveAddress,
-            [FaultsHeaderKeys.ExceptionType] = context.Exception.GetType().FullName!,
+            [FaultsHeaderKeys.ExceptionType] = ExceptionTypeName(context.Exception),
             [FaultsHeaderKeys.Message] = context.Exception.Message,
             [FaultsHeaderKeys.StackTrace] = context.Exception.ToString(),
             [FaultsHeaderKeys.TimeOfFailure] = DateTimeOffsetHelper.ToWireFormattedString(timeProvider.GetUtcNow())
@@ -58,7 +58,7 @@ sealed class ManualErrorQueueMove(string errorQueue, IMessageDispatcher dispatch
         headers[Headers.MessageId] = headers.GetValueOrDefault(Headers.MessageId, message.MessageId);
 
         headers[FaultsHeaderKeys.FailedQ] = receiveAddress;
-        headers[FaultsHeaderKeys.ExceptionType] = exception.GetType().FullName!;
+        headers[FaultsHeaderKeys.ExceptionType] = ExceptionTypeName(exception);
         headers[FaultsHeaderKeys.Message] = exception.Message;
         headers[FaultsHeaderKeys.StackTrace] = exception.ToString();
         headers[FaultsHeaderKeys.TimeOfFailure] = DateTimeOffsetHelper.ToWireFormattedString(timeProvider.GetUtcNow());
@@ -66,4 +66,7 @@ sealed class ManualErrorQueueMove(string errorQueue, IMessageDispatcher dispatch
         var operation = new TransportOperation(new OutgoingMessage(message.MessageId, headers, message.Data.Memory), new UnicastAddressTag(errorQueue));
         await dispatcher.Dispatch(new TransportOperations(operation), new TransportTransaction(), cancellationToken).ConfigureAwait(false);
     }
+
+    // FullName is null only for generic type parameters and open generic types, never for an object's runtime type.
+    static string ExceptionTypeName(Exception exception) => exception.GetType().FullName!;
 }

@@ -21,9 +21,6 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly ManualErrorQueueMove errorQueueMove;
     readonly GooglePubSubSubscriptionManager? subscriptionManager;
 
-    // Shared by all pumps, because clock drift belongs to the machine rather than to one subscription.
-    readonly ServerClockOffset serverClockOffset = new(TimeProvider.System);
-
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
     // (added/removed by the subscription manager via AddSubscriptionPump/StopSubscriptionPump).
     // All of them feed the same onMessage/onError delegates below. Lazy<Task<...>>, same pattern as
@@ -41,12 +38,8 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly List<Task> unsubscribeStops = [];
     bool running;
 
-    PushRuntimeSettings? limitations;
-    MessageProcessor? processor;
-
-    // Replaced on every concurrency change. Never disposed, because a pump that Unsubscribe is
-    // draining can still release the old one, and no wait handle is allocated.
-    SemaphoreSlim? concurrencyLimiter;
+    // Created by Initialize, which core calls before any other receive operation.
+    PumpRuntime? runtime;
 
     public GooglePubSubMessageReceiver(string id, string receiveAddress, GooglePubSubTransportSettings settings, Action<string, Exception, CancellationToken> criticalErrorAction, bool usePublishSubscribe, PubSubEventTopology topology, bool setupInfrastructure, PubSubClientFactory factory, ILogger logger, string errorQueue, IMessageDispatcher dispatcher, DefaultPolicyRetries? defaultPolicyRetries)
     {
@@ -70,9 +63,9 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
     public async Task Initialize(PushRuntimeSettings limitations, OnMessage onMessage, OnError onError, CancellationToken cancellationToken = default)
     {
-        this.limitations = limitations;
-        concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
-        processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, errorQueueMove, retentionPolicy, TimeProvider.System, deadLetterPolicy, serverClockOffset);
+        // One offset for every pump, because clock drift belongs to the machine rather than to one subscription.
+        var processor = new MessageProcessor(ReceiveAddress, onMessage, onError, criticalErrorAction, logger, errorQueueMove, new ServerClockOffset(TimeProvider.System), retentionPolicy, deadLetterPolicy);
+        runtime = new PumpRuntime(processor, limitations.MaxConcurrency, new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency));
 
         if (subscriptionManager is null)
         {
@@ -162,12 +155,11 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     }
 
     // Callers hold stateLock. Everything up to the first await, including GetOrAdd and reading the
-    // limiter, runs synchronously under it.
+    // runtime, runs synchronously under it.
     async Task StartPump(string subscriptionId, CancellationToken cancellationToken)
     {
-        var maxConcurrency = limitations!.MaxConcurrency;
-        var limiter = concurrencyLimiter!;
-        var lazyPump = pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, maxConcurrency, limiter, cancellationToken)));
+        var current = runtime ?? throw NotInitialized();
+        var lazyPump = pumps.GetOrAdd(subscriptionId, _ => new Lazy<Task<SubscriptionPump>>(() => BuildAndStartPump(subscriptionId, current, cancellationToken)));
 
         try
         {
@@ -181,7 +173,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         }
     }
 
-    async Task<SubscriptionPump> BuildAndStartPump(string subscriptionId, int maxConcurrency, SemaphoreSlim limiter, CancellationToken cancellationToken)
+    async Task<SubscriptionPump> BuildAndStartPump(string subscriptionId, PumpRuntime current, CancellationToken cancellationToken)
     {
         var subscriptionName = SubscriptionName.FromProjectSubscription(settings.ProjectId, subscriptionId);
         var client = await factory.GetSubscriberAdminAsync(cancellationToken).ConfigureAwait(false);
@@ -199,7 +191,12 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
         Action<string, CancellationToken>? subscriptionDeleted = subscriptionId == ReceiveAddress
             ? null
             : (id, ct) => { _ = StopSubscriptionPump(id, ct); };
-        var pump = new SubscriptionPump(client, subscriptionName, maxConcurrency, limiter, processor!, criticalErrorAction, logger, settings.MaxAutoLeaseRenewalDuration, settings.TimeToWaitBeforeTriggeringCircuitBreaker, subscriptionDeleted: subscriptionDeleted, serverClockOffset: serverClockOffset);
+        var pump = new SubscriptionPump(client, subscriptionName, current.MaxConcurrency, current.ConcurrencyLimiter, current.Processor, criticalErrorAction, logger,
+            TimeProvider.System,
+            settings.MaxAutoLeaseRenewalDuration ?? SubscriptionPump.DefaultMaxLeaseDuration,
+            settings.TimeToWaitBeforeTriggeringCircuitBreaker ?? SubscriptionPump.DefaultCriticalErrorThreshold,
+            SubscriptionPump.DefaultKeepAliveInterval,
+            subscriptionDeleted);
         pump.Start();
 
         return pump;
@@ -240,10 +237,16 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
 
         lock (stateLock)
         {
-            this.limitations = limitations;
-            concurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency);
+            var current = runtime ?? throw NotInitialized();
+            runtime = current with { MaxConcurrency = limitations.MaxConcurrency, ConcurrencyLimiter = new SemaphoreSlim(limitations.MaxConcurrency, limitations.MaxConcurrency) };
         }
 
         await StartPumps(cancellationToken).ConfigureAwait(false);
     }
+
+    InvalidOperationException NotInitialized() => new($"Receiver '{Id}' must be initialized before it starts receiving.");
+
+    // The limiter is replaced on every concurrency change. It is never disposed, because a pump that
+    // Unsubscribe is draining can still release the old one, and no wait handle is allocated.
+    sealed record PumpRuntime(MessageProcessor Processor, int MaxConcurrency, SemaphoreSlim ConcurrencyLimiter);
 }

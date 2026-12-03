@@ -53,7 +53,7 @@ public class SubscriptionPumpTests
         var client = new FakeSubscriberServiceApiClient();
         var stream = client.EnqueueStream();
         var messageProcessed = new TaskCompletionSource();
-        var processor = new MessageProcessor(
+        var processor = TestMessageProcessor.Create(
             "input",
             (_, _) =>
             {
@@ -97,7 +97,7 @@ public class SubscriptionPumpTests
         var client = new FakeSubscriberServiceApiClient { ResponseDateHeader = serverTime.ToString("r", CultureInfo.InvariantCulture) };
         var stream = client.EnqueueStream();
         var messageProcessed = new TaskCompletionSource();
-        var processor = new MessageProcessor(
+        var processor = TestMessageProcessor.Create(
             "input",
             (_, _) =>
             {
@@ -107,8 +107,9 @@ public class SubscriptionPumpTests
             (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired),
             (_, _, _) => { },
             NullLogger.Instance,
-            UnexpectedErrorQueue.Instance);
-        var pump = CreatePump(client, maxConcurrency: 1, processor, timeProvider: time, serverClockOffset: serverClockOffset);
+            UnexpectedErrorQueue.Instance,
+            serverClockOffset: serverClockOffset);
+        var pump = CreatePump(client, maxConcurrency: 1, processor, timeProvider: time);
 
         pump.Start();
         await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -140,7 +141,7 @@ public class SubscriptionPumpTests
         var client = new FakeSubscriberServiceApiClient { FailAcknowledgements = 1 };
         var stream = client.EnqueueStream();
         var handlerInvocations = 0;
-        var processor = new MessageProcessor(
+        var processor = TestMessageProcessor.Create(
             "input",
             (_, _) =>
             {
@@ -797,7 +798,7 @@ public class SubscriptionPumpTests
         var client = new FakeSubscriberServiceApiClient();
         var stream = client.EnqueueStream();
         var handlerCalled = false;
-        var processor = new MessageProcessor(
+        var processor = TestMessageProcessor.Create(
             "input",
             (_, _) =>
             {
@@ -809,7 +810,7 @@ public class SubscriptionPumpTests
             NullLogger.Instance,
             UnexpectedErrorQueue.Instance);
         using var limiter = new SemaphoreSlim(0, 1);
-        var pump = new SubscriptionPump(client, TestSubscription, 1, limiter, processor, (_, _, _) => { }, NullLogger.Instance);
+        var pump = CreatePump(client, maxConcurrency: 1, processor, concurrencyLimiter: limiter);
 
         pump.Start();
         await stream.Requests.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -863,7 +864,7 @@ public class SubscriptionPumpTests
     {
         var handlerAStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseHandlerA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var processor = new MessageProcessor(
+        var processor = TestMessageProcessor.Create(
             "input",
             async (context, _) =>
             {
@@ -942,17 +943,16 @@ public class SubscriptionPumpTests
         }
     }
 
-    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null, ServerClockOffset? serverClockOffset = null) =>
-        new(client, TestSubscription, maxConcurrency, new SemaphoreSlim(maxConcurrency, maxConcurrency),
-            processor ?? new MessageProcessor("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
+    static SubscriptionPump CreatePump(FakeSubscriberServiceApiClient client, int maxConcurrency, MessageProcessor? processor = null, ILogger? logger = null, Action<string, Exception, CancellationToken>? criticalErrorAction = null, TimeSpan? criticalErrorThreshold = null, TimeSpan? keepAliveInterval = null, Action<string, CancellationToken>? subscriptionDeleted = null, TimeProvider? timeProvider = null, TimeSpan? maxLeaseDuration = null, SemaphoreSlim? concurrencyLimiter = null) =>
+        new(client, TestSubscription, maxConcurrency, concurrencyLimiter ?? new SemaphoreSlim(maxConcurrency, maxConcurrency),
+            processor ?? TestMessageProcessor.Create("input", (_, _) => Task.CompletedTask, (_, _) => Task.FromResult(ErrorHandleResult.RetryRequired), (_, _, _) => { }, NullLogger.Instance, UnexpectedErrorQueue.Instance),
             criticalErrorAction ?? ((_, _, _) => { }),
             logger ?? NullLogger.Instance,
-            maxLeaseDuration: maxLeaseDuration,
-            criticalErrorThreshold: criticalErrorThreshold,
-            keepAliveInterval: keepAliveInterval,
-            subscriptionDeleted: subscriptionDeleted,
-            timeProvider: timeProvider,
-            serverClockOffset: serverClockOffset);
+            timeProvider ?? TimeProvider.System,
+            maxLeaseDuration ?? SubscriptionPump.DefaultMaxLeaseDuration,
+            criticalErrorThreshold ?? SubscriptionPump.DefaultCriticalErrorThreshold,
+            keepAliveInterval ?? SubscriptionPump.DefaultKeepAliveInterval,
+            subscriptionDeleted);
 
     sealed class FakeStream
     {

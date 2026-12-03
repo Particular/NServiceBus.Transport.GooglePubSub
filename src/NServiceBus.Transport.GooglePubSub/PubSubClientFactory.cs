@@ -203,29 +203,29 @@ sealed class PubSubClientFactory(GooglePubSubTransportSettings settings, IServic
     Task<TClient> BuildAsync<TClient>(ClientBuilderBase<TClient> builder, CancellationToken cancellationToken)
         where TClient : class
     {
-        if (serviceProvider is not null)
+        if (serviceProvider is { } provider)
         {
-            EnsureGrpcChannelLogging(builder);
-            return builder.BuildAsync(serviceProvider, cancellationToken);
+            EnsureGrpcChannelLogging(builder, provider);
+            return builder.BuildAsync(provider, cancellationToken);
         }
         return builder.BuildAsync(cancellationToken);
     }
 
     // GAX needs the service provider on its adapter to route Grpc.Net.Client logs to the host. See docs/logging.md.
-    void EnsureGrpcChannelLogging<TClient>(ClientBuilderBase<TClient> builder) where TClient : class
+    static void EnsureGrpcChannelLogging<TClient>(ClientBuilderBase<TClient> builder, IServiceProvider provider) where TClient : class
     {
-        if (builder.GrpcAdapter is not null || HasRegisteredGrpcTransportAdapter())
+        if (builder.GrpcAdapter is not null || HasRegisteredGrpcTransportAdapter(provider))
         {
             return;
         }
 
         builder.GrpcAdapter = GrpcNetClientAdapter.Default
-            .WithAdditionalOptions(opts => opts.ServiceProvider = serviceProvider);
+            .WithAdditionalOptions(opts => opts.ServiceProvider = provider);
     }
 
     // Pub/Sub clients require a gRPC transport. GAX skips incompatible adapters such as RestGrpcAdapter.
-    bool HasRegisteredGrpcTransportAdapter() =>
-        serviceProvider!.GetService(typeof(IEnumerable<GrpcAdapter>)) is IEnumerable<GrpcAdapter> adapters
+    static bool HasRegisteredGrpcTransportAdapter(IServiceProvider provider) =>
+        provider.GetService(typeof(IEnumerable<GrpcAdapter>)) is IEnumerable<GrpcAdapter> adapters
         && adapters.Any(adapter => adapter is GrpcNetClientAdapter or GrpcCoreAdapter);
 
     // A null threshold here does not mean "use the client default": PublisherClient treats a null

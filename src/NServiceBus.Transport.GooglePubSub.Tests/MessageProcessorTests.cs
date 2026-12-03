@@ -279,7 +279,7 @@ public class MessageProcessorTests
         RecoveringMessage? marker = null;
         var markedDuringProcessing = false;
         var criticalErrors = 0;
-        var processor = new MessageProcessor("satellite-input",
+        var processor = TestMessageProcessor.Create("satellite-input",
             (context, _) =>
             {
                 transaction = context.TransportTransaction;
@@ -428,6 +428,7 @@ public class MessageProcessorTests
         };
         var processor = CreateProcessor();
         var message = Message();
+        message.PublishTime = null;
         message.Attributes[PubSubMessageMapper.TimeToBeReceivedAttribute] = TimeSpan.FromSeconds(1).ToString("c");
 
         var outcome = await processor.Process(Subscription, message).ConfigureAwait(false);
@@ -597,7 +598,7 @@ public class MessageProcessorTests
     {
         var logger = new CapturingLogger();
         var dispatcher = new RecordingDispatcher();
-        var processor = new MessageProcessor("input",
+        var processor = TestMessageProcessor.Create("input",
             (_, _) => throw new InvalidOperationException("Must not be called"),
             (_, _) => throw new InvalidOperationException("Must not be called"),
             (_, _, _) => Assert.Fail("Critical error raised"),
@@ -643,7 +644,7 @@ public class MessageProcessorTests
     {
         var dispatcher = new RecordingDispatcher { Fail = true };
         var criticalErrors = 0;
-        var processor = new MessageProcessor("input",
+        var processor = TestMessageProcessor.Create("input",
             (_, _) => throw new InvalidOperationException("Must not be called"),
             (_, _) => throw new InvalidOperationException("Must not be called"),
             (_, _, _) => criticalErrors++,
@@ -684,7 +685,7 @@ public class MessageProcessorTests
     };
 
     MessageProcessor CreateProcessor(TimeProvider? timeProvider = null, ManualErrorQueueMove? errorQueue = null, ServerClockOffset? serverClockOffset = null) =>
-        new(
+        TestMessageProcessor.Create(
             "input",
             (context, _) => handler(context),
             (context, _) =>
@@ -716,10 +717,12 @@ public class MessageProcessorTests
         return ErrorHandleResult.Handled;
     };
 
+    // Published now, so subscription retention leaves room for a delayed retry.
     static PubsubMessage Message() => new()
     {
         MessageId = "native-id",
         Data = ByteString.CopyFromUtf8("{}"),
-        Attributes = { ["custom"] = "original" }
+        Attributes = { ["custom"] = "original" },
+        PublishTime = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow)
     };
 }
