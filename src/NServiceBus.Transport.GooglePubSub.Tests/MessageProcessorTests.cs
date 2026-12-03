@@ -397,9 +397,8 @@ public class MessageProcessorTests
             return Task.CompletedTask;
         };
 
-        // The local clock reads 2 seconds ahead of Pub/Sub's. Uncorrected, this 1-second
-        // TimeToBeReceived message - published at exactly this moment, by its own PublishTime -
-        // would already look 2 seconds late.
+        // The local clock runs 2 seconds ahead of Pub/Sub's. Without correction, a message published
+        // at this moment would already look 2 seconds old, past its 1-second TimeToBeReceived.
         var clock = new FixedTimeProvider(Published + TimeSpan.FromSeconds(2));
         var serverClockOffset = new ServerClockOffset(clock);
         serverClockOffset.Record(new Metadata { { "date", Published.ToString("r", CultureInfo.InvariantCulture) } });

@@ -48,7 +48,7 @@ sealed partial class SubscriptionPump
     readonly TimeProvider timeProvider;
     readonly Action<string, CancellationToken>? subscriptionDeleted;
     readonly TimeSpan subscriptionNotFoundGracePeriod;
-    readonly ServerClockOffset? serverClockOffset;
+    readonly Action<Metadata>? recordServerClock;
 
     // Set on the first consecutive NotFound, cleared as soon as a delivery succeeds or a different
     // failure occurs. Lets a subscription recreated under the same ID - for example by
@@ -86,7 +86,7 @@ sealed partial class SubscriptionPump
         this.maxLeaseDuration = maxLeaseDuration ?? DefaultMaxLeaseDuration;
         this.keepAliveInterval = keepAliveInterval ?? DefaultKeepAliveInterval;
         this.subscriptionDeleted = subscriptionDeleted;
-        this.serverClockOffset = serverClockOffset;
+        recordServerClock = serverClockOffset is null ? null : serverClockOffset.Record;
         silenceTimeout = this.keepAliveInterval + KeepAliveResponseTimeout;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         // Shares the circuit breaker's threshold
@@ -94,13 +94,11 @@ sealed partial class SubscriptionPump
         circuitBreaker = new ConnectionCircuitBreaker(subscriptionName.SubscriptionId, criticalErrorAction, this.timeProvider, criticalErrorThreshold);
     }
 
-    // Carries the response-metadata handler alongside the cancellation token on every Acknowledge/
-    // ModifyAckDeadline call, so ServerClockOffset measures drift from calls the pump already makes
-    // continuously. A null handler
-    // here (no ServerClockOffset configured) behaves exactly like CallSettings.FromCancellationToken.
     // See docs/decisions/2026-10-30-time-to-be-received.md.
     CallSettings CallSettingsFor(CancellationToken cancellationToken) =>
-        new(cancellationToken, null, null, null, null, null, serverClockOffset is { } offset ? offset.Record : null, null);
+        recordServerClock is null
+            ? CallSettings.FromCancellationToken(cancellationToken)
+            : CallSettings.FromCancellationToken(cancellationToken).WithResponseMetadataHandler(recordServerClock);
 
     public void Start()
     {

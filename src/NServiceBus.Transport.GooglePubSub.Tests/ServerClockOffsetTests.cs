@@ -1,6 +1,7 @@
 namespace NServiceBus.Transport.GooglePubSub.Tests;
 
 using System;
+using System.Globalization;
 using Grpc.Core;
 using NUnit.Framework;
 
@@ -8,6 +9,7 @@ using NUnit.Framework;
 public class ServerClockOffsetTests
 {
     static readonly DateTimeOffset Now = new(2026, 11, 18, 12, 0, 0, TimeSpan.Zero);
+    static readonly TimeSpan HalfSecond = TimeSpan.FromMilliseconds(500);
 
     [Test]
     public void GetCorrectedUtcNow_NoMeasurementYet_ReturnsUncorrectedNow()
@@ -18,26 +20,37 @@ public class ServerClockOffsetTests
     }
 
     [Test]
-    public void Record_ValidDateHeader_CorrectsSubsequentNow()
+    public void Record_LocalClockAheadOfServer_CorrectsToTheMiddleOfTheServerSecond()
     {
-        var clock = new FixedTimeProvider(Now);
-        var offset = new ServerClockOffset(clock);
+        var offset = new ServerClockOffset(new FixedTimeProvider(Now));
 
-        // The local clock (Now) is 2 seconds ahead of the server's, measured at the same instant.
         offset.Record(DateHeader(Now - TimeSpan.FromSeconds(2)));
 
-        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now - TimeSpan.FromSeconds(2)));
+        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now - TimeSpan.FromSeconds(2) + HalfSecond));
     }
 
     [Test]
     public void Record_LocalClockBehindServer_CorrectsForward()
     {
-        var clock = new FixedTimeProvider(Now);
-        var offset = new ServerClockOffset(clock);
+        var offset = new ServerClockOffset(new FixedTimeProvider(Now));
 
         offset.Record(DateHeader(Now + TimeSpan.FromSeconds(3)));
 
-        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now + TimeSpan.FromSeconds(3)));
+        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now + TimeSpan.FromSeconds(3) + HalfSecond));
+    }
+
+    [TestCase(0)]
+    [TestCase(999)]
+    [TestCase(1400)]
+    public void Record_DifferenceWithinHeaderPrecision_AppliesNoCorrection(int localMillisecondsPastServerDate)
+    {
+        // A synced clock reads up to a second past the truncated header, plus response latency.
+        var local = Now + TimeSpan.FromMilliseconds(localMillisecondsPastServerDate);
+        var offset = new ServerClockOffset(new FixedTimeProvider(local));
+
+        offset.Record(DateHeader(Now));
+
+        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(local));
     }
 
     [Test]
@@ -47,7 +60,7 @@ public class ServerClockOffsetTests
 
         offset.Record([]);
 
-        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now), "No date header, so no measurement was made - correction stays zero.");
+        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now));
     }
 
     [Test]
@@ -62,16 +75,26 @@ public class ServerClockOffsetTests
     [Test]
     public void Record_CalledAgain_ReplacesThePreviousMeasurement()
     {
-        var clock = new FixedTimeProvider(Now);
-        var offset = new ServerClockOffset(clock);
+        var offset = new ServerClockOffset(new FixedTimeProvider(Now));
 
         offset.Record(DateHeader(Now - TimeSpan.FromSeconds(2)));
         offset.Record(DateHeader(Now - TimeSpan.FromSeconds(5)));
 
-        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now - TimeSpan.FromSeconds(5)), "The latest measurement replaces the earlier one.");
+        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now - TimeSpan.FromSeconds(5) + HalfSecond));
     }
 
-    static Metadata DateHeader(DateTimeOffset value) => DateHeader(value.ToString("r", System.Globalization.CultureInfo.InvariantCulture));
+    [Test]
+    public void Record_MeasurementWithinPrecisionAfterDrift_ClearsTheCorrection()
+    {
+        var offset = new ServerClockOffset(new FixedTimeProvider(Now));
+
+        offset.Record(DateHeader(Now - TimeSpan.FromSeconds(5)));
+        offset.Record(DateHeader(Now));
+
+        Assert.That(offset.GetCorrectedUtcNow(), Is.EqualTo(Now));
+    }
+
+    static Metadata DateHeader(DateTimeOffset value) => DateHeader(value.ToString("r", CultureInfo.InvariantCulture));
 
     static Metadata DateHeader(string value) => new() { { "date", value } };
 

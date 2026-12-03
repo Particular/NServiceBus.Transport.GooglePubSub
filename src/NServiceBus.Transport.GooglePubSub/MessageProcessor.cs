@@ -60,8 +60,6 @@ sealed class MessageProcessor(string receiveAddress, OnMessage onMessage, OnErro
             var now = serverClockOffset?.GetCorrectedUtcNow() ?? clock.GetUtcNow();
             if (IsExpired(message, rawTimeToBeReceived, now))
             {
-                // Logged with enough detail to tell a clock that is actually off from one that is not:
-                // see docs/decisions/2026-10-30-time-to-be-received.md.
                 TimeToBeReceivedLog.MessageExpired(logger, message.MessageId, rawTimeToBeReceived, message.PublishTime?.ToDateTimeOffset(), now);
                 return ProcessingOutcome.Ack;
             }

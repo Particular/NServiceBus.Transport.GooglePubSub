@@ -130,7 +130,7 @@ public class SubscriptionPumpTests
 
         await pump.Stop().ConfigureAwait(false);
 
-        Assert.That(serverClockOffset.GetCorrectedUtcNow(), Is.EqualTo(serverTime),
+        Assert.That(serverClockOffset.GetCorrectedUtcNow(), Is.EqualTo(serverTime + TimeSpan.FromMilliseconds(500)),
             "The pump's Acknowledge call carried the fake's response date header, so ServerClockOffset measured the drift from it.");
     }
 
@@ -1128,8 +1128,7 @@ public class SubscriptionPumpTests
             ModifiedDeadlines.Add((ackIdList, ackDeadlineSeconds));
         }
 
-        // The real service answers every unary call with response headers, a "date" entry among
-        // them - this is what ServerClockOffset reads. Tests set ResponseDateHeader to simulate it.
+        // Simulates the "date" response header that the real service sends and ServerClockOffset reads.
         public string? ResponseDateHeader { get; set; }
 
         void RaiseResponseMetadata(CallSettings callSettings)

@@ -21,9 +21,7 @@ sealed class GooglePubSubMessageReceiver : IMessageReceiver
     readonly ManualErrorQueueMove errorQueueMove;
     readonly GooglePubSubSubscriptionManager? subscriptionManager;
 
-    // Shared by every pump this receiver starts and by its own MessageProcessor, since the clock
-    // drift it measures is a property of this machine, not of any one subscription.
-    // See docs/decisions/2026-10-30-time-to-be-received.md.
+    // Shared by all pumps, because clock drift belongs to the machine rather than to one subscription.
     readonly ServerClockOffset serverClockOffset = new(TimeProvider.System);
 
     // One pump per subscription: the endpoint's own queue, plus one per event type subscribed to
