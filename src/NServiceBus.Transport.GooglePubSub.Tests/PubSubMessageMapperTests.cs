@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using Google.Cloud.PubSub.V1;
+using Google.Protobuf;
 using NServiceBus.Performance.TimeToBeReceived;
 using NUnit.Framework;
 using Encoding = System.Text.Encoding;
@@ -298,6 +299,18 @@ public class PubSubMessageMapperTests
             Assert.That(receivedHeaders, Is.EquivalentTo(headers));
             Assert.That(receivedBody.ToArray(), Is.EqualTo(body));
         });
+    }
+
+    [Test]
+    public void FromPubsubMessage_OverflowHeadersAreJsonNull_ThrowsJsonException()
+    {
+        var message = new PubsubMessage
+        {
+            Data = ByteString.CopyFromUtf8("nullbody"),
+            Attributes = { [PubSubMessageMapper.OverflowHeadersLengthAttribute] = "4" }
+        };
+
+        Assert.Throws<JsonException>(() => PubSubMessageMapper.FromPubsubMessage(message));
     }
 
     static IEnumerable<TestCaseData> RoundTripCases()
