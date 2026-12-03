@@ -27,7 +27,7 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 |---|---|---|
 | `ProjectId` | `null` | Identifies the project containing the Pub/Sub resources; initialization discovers it when empty. |
 | `ResourceNamePrefix` | `null` | Prepended to every queue, topic, and subscription name the transport generates by default, including default event topics. Lets multiple deployments share one Pub/Sub project without colliding. Explicit `Topology.PublishTo`/`SubscribeTo` topic ids are used as given. |
-| `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. The emulator does not use it; see [Emulator detection](#emulator-detection). |
+| `ServiceEndpoint` | `null` | Overrides the standard Pub/Sub service endpoint. See [Emulator detection](#emulator-detection). |
 | `EmulatorDetection` | `ProductionOnly` | Selects Google Cloud Pub/Sub or the Pub/Sub emulator. See [Emulator detection](#emulator-detection). |
 | `PublishBatchMaxMessages` | `null` | Sets the publish batch message-count threshold; `null` uses the SDK default. |
 | `PublishBatchMaxBytes` | `null` | Sets the publish batch byte-count threshold; `null` uses the SDK default. |
@@ -39,18 +39,9 @@ The application supplies `configuration`, `endpointConfiguration`, and the `MyEv
 
 ### Emulator detection
 
-The transport passes `EmulatorDetection` to every Google client builder. The builder reads the address of the [Pub/Sub emulator](https://docs.cloud.google.com/pubsub/docs/emulator) from the `PUBSUB_EMULATOR_HOST` environment variable and applies Google's [`EmulatorDetection`](https://docs.cloud.google.com/dotnet/docs/reference/Google.Api.Gax/latest/Google.Api.Gax.EmulatorDetection) rules:
+The transport passes `EmulatorDetection` to every client builder, which applies Google's [`EmulatorDetection`](https://docs.cloud.google.com/dotnet/docs/reference/Google.Api.Gax/latest/Google.Api.Gax.EmulatorDetection) rules to the `PUBSUB_EMULATOR_HOST` environment variable. Google's page does not cover the endpoint or credentials: `EmulatorOnly` also throws when `ServiceEndpoint` is set or a `ChannelCredentials`, `ICredential`, or `GoogleCredential` is registered in DI, and `EmulatorOrProduction` ignores both while the variable is set. A conflict throws an `InvalidOperationException` when the transport builds a client, not when the options are set.
 
-| Value | `PUBSUB_EMULATOR_HOST` is set | `PUBSUB_EMULATOR_HOST` is not set |
-|---|---|---|
-| `ProductionOnly` | Throws. | Connects to Google Cloud Pub/Sub. |
-| `EmulatorOnly` | Connects to the emulator. Throws when `ServiceEndpoint` is set, or when a `ChannelCredentials`, `ICredential`, or `GoogleCredential` is registered in DI. | Throws. |
-| `EmulatorOrProduction` | Connects to the emulator, and ignores `ServiceEndpoint` and registered credentials. | Connects to Google Cloud Pub/Sub. |
-| `None` | Connects to Google Cloud Pub/Sub, and ignores the variable. | Connects to Google Cloud Pub/Sub. |
-
-A throw is an `InvalidOperationException` from the client builder. Its message names the variable or the builder property that conflicts, such as `Endpoint` for `ServiceEndpoint`. It occurs when the transport builds a client, not when the options are set.
-
-When the transport uses the emulator, it logs that at startup. With `EmulatorOnly`, it logs the emulator host as information. With `EmulatorOrProduction`, it logs a warning, because the variable alone then sends every call to an unauthenticated, unencrypted endpoint. With `ProductionOnly` and `None`, it logs nothing about the emulator.
+When `PUBSUB_EMULATOR_HOST` is set, the transport logs the emulator host at startup: as information with `EmulatorOnly`, and as a warning with `EmulatorOrProduction`, because the variable alone then sends every call to an unauthenticated, unencrypted endpoint. It logs nothing about the emulator with `ProductionOnly` or `None`.
 
 ## Configuration lifecycle
 
