@@ -126,12 +126,6 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
             topology.SubscribeTo<When_publishing_pre_created_interface.IMyEvent, When_publishing_pre_created_interface.IMyEvent>();
         }
 
-        if (endpointName == Conventions.EndpointNamingConvention(typeof(When_publishing_an_event_implementing_two_unrelated_interfaces.Subscriber)))
-        {
-            topology.SubscribeTo<When_publishing_an_event_implementing_two_unrelated_interfaces.IEventA, When_publishing_an_event_implementing_two_unrelated_interfaces.CompositeEvent>();
-            topology.SubscribeTo<When_publishing_an_event_implementing_two_unrelated_interfaces.IEventB, When_publishing_an_event_implementing_two_unrelated_interfaces.CompositeEvent>();
-        }
-
         if (endpointName == Conventions.EndpointNamingConvention(typeof(When_started_by_base_event_from_other_saga.SagaThatIsStartedByABaseEvent)))
         {
             topology.SubscribeTo<When_started_by_base_event_from_other_saga.IBaseEvent, When_started_by_base_event_from_other_saga.ISomethingHappenedEvent>();
