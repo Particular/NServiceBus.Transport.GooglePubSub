@@ -78,11 +78,11 @@ static class PubSubMessageMapper
         }
         else
         {
-            // The overflow length needs an attribute of its own.
-            if (pubSubMessage.Attributes.Count == maxHeaderAttributes)
+            // The overflow length needs an attribute of its own. A full map always has a last key.
+            if (pubSubMessage.Attributes.Count == maxHeaderAttributes && lastAttributeKey is { } lastKey)
             {
-                overflowHeaders[lastAttributeKey!] = pubSubMessage.Attributes[lastAttributeKey!];
-                pubSubMessage.Attributes.Remove(lastAttributeKey!);
+                overflowHeaders[lastKey] = pubSubMessage.Attributes[lastKey];
+                pubSubMessage.Attributes.Remove(lastKey);
             }
 
             var headerBytes = JsonSerializer.SerializeToUtf8Bytes(overflowHeaders, OverflowHeadersJsonContext.Default.DictionaryStringString);
@@ -113,7 +113,8 @@ static class PubSubMessageMapper
         }
 
         var length = int.Parse(lengthValue, NumberStyles.None, CultureInfo.InvariantCulture);
-        var overflowHeaders = JsonSerializer.Deserialize(data.Span[..length], OverflowHeadersJsonContext.Default.DictionaryStringString)!;
+        var overflowHeaders = JsonSerializer.Deserialize(data.Span[..length], OverflowHeadersJsonContext.Default.DictionaryStringString)
+            ?? throw new JsonException("The overflow headers are the JSON literal null.");
 
         foreach (var header in overflowHeaders)
         {
