@@ -337,6 +337,63 @@ public class PubSubClientFactoryTests
         }
     }
 
+    [TestCase(EmulatorDetection.ProductionOnly, "localhost:8085", null, "PUBSUB_EMULATOR_HOST")]
+    [TestCase(EmulatorDetection.EmulatorOnly, null, null, "PUBSUB_EMULATOR_HOST")]
+    [TestCase(EmulatorDetection.EmulatorOnly, "localhost:8085", "localhost:1", "Endpoint")]
+    public void GetPublisherAdminAsync_EmulatorDetectionContradictsEnvironmentOrEndpoint_Throws(
+        EmulatorDetection emulatorDetection, string? emulatorHost, string? serviceEndpoint, string namedInMessage)
+    {
+        var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
+        Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", emulatorHost);
+        try
+        {
+            var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
+            {
+                EmulatorDetection = emulatorDetection,
+                ServiceEndpoint = serviceEndpoint
+            }, "project");
+            using var provider = new ServiceCollection().BuildServiceProvider();
+            var factory = new PubSubClientFactory(settings, provider);
+
+            Assert.That(async () => await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false),
+                Throws.InvalidOperationException.With.Message.Contains(namedInMessage));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", original);
+        }
+    }
+
+    [TestCase(typeof(ChannelCredentials), "ChannelCredentials is set")]
+    [TestCase(typeof(ICredential), "Credential is set")]
+    [TestCase(typeof(GoogleCredential), "GoogleCredential is set")]
+    public void GetPublisherAdminAsync_EmulatorOnlyWithRegisteredCredential_Throws(Type credentialType, string messageStart)
+    {
+        var original = Environment.GetEnvironmentVariable("PUBSUB_EMULATOR_HOST");
+        Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", "localhost:8085");
+        try
+        {
+            var settings = new GooglePubSubTransportSettings(new GooglePubSubTransportOptions
+            {
+                EmulatorDetection = EmulatorDetection.EmulatorOnly
+            }, "project");
+            object credential = credentialType == typeof(ChannelCredentials)
+                ? ChannelCredentials.Insecure
+                : GoogleCredential.FromAccessToken("test-token");
+            var services = new ServiceCollection();
+            services.AddSingleton(credentialType, credential);
+            using var provider = services.BuildServiceProvider();
+            var factory = new PubSubClientFactory(settings, provider);
+
+            Assert.That(async () => await factory.GetPublisherAdminAsync(CancellationToken.None).ConfigureAwait(false),
+                Throws.InvalidOperationException.With.Message.StartsWith(messageStart));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUBSUB_EMULATOR_HOST", original);
+        }
+    }
+
     // gRPC logs a GrpcChannel diagnostic when the address has a path, so channel construction alone produces a log entry.
     const string LoggingEndpoint = "http://example.invalid/withpath";
 

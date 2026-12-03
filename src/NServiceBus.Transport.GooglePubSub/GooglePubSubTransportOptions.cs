@@ -104,21 +104,26 @@ public sealed class GooglePubSubTransportOptions
     /// or a regional endpoint.
     /// </summary>
     /// <remarks>
-    /// <see cref="EmulatorDetection"/> takes precedence when the <c>PUBSUB_EMULATOR_HOST</c>
-    /// environment variable is set, regardless of this property.
+    /// With <see cref="EmulatorDetection.EmulatorOnly"/>, a value makes the transport throw an
+    /// <see cref="InvalidOperationException"/> when it creates a Pub/Sub client. With
+    /// <see cref="EmulatorDetection.EmulatorOrProduction"/>, the transport ignores the value while
+    /// <c>PUBSUB_EMULATOR_HOST</c> is set.
     /// </remarks>
     public string? ServiceEndpoint { get; set; }
 
     /// <summary>
-    /// Controls how the transport detects whether the Pub/Sub emulator is configured. The default is
-    /// <see cref="EmulatorDetection.ProductionOnly"/>, which always connects to the real service and
-    /// ignores <c>PUBSUB_EMULATOR_HOST</c>. Set this to <see cref="EmulatorDetection.EmulatorOrProduction"/>
-    /// or <see cref="EmulatorDetection.EmulatorOnly"/> to use the emulator for local development or
-    /// testing. With <see cref="EmulatorDetection.EmulatorOrProduction"/>, the transport logs a warning
-    /// at startup whenever <c>PUBSUB_EMULATOR_HOST</c> is set, because the variable alone then sends every
-    /// call to an unauthenticated, unencrypted endpoint. With <see cref="EmulatorDetection.EmulatorOnly"/>,
-    /// it logs the emulator host at the information level.
+    /// Controls whether the transport connects to Google Cloud Pub/Sub or to the emulator at
+    /// <c>PUBSUB_EMULATOR_HOST</c>. See
+    /// <see href="https://docs.cloud.google.com/dotnet/docs/reference/Google.Api.Gax/latest/Google.Api.Gax.EmulatorDetection">EmulatorDetection</see>.
+    /// The default is <see cref="EmulatorDetection.ProductionOnly"/>. Use <see cref="EmulatorDetection.EmulatorOnly"/>
+    /// for the emulator: with <see cref="EmulatorDetection.EmulatorOrProduction"/>, a stray variable sends every call
+    /// to an unauthenticated, unencrypted endpoint.
     /// </summary>
+    /// <remarks>
+    /// A conflict throws an <see cref="InvalidOperationException"/> when the transport creates a Pub/Sub client.
+    /// A credential registered in dependency injection conflicts with <see cref="EmulatorDetection.EmulatorOnly"/>,
+    /// and <see cref="EmulatorDetection.EmulatorOrProduction"/> ignores it while <c>PUBSUB_EMULATOR_HOST</c> is set.
+    /// </remarks>
     public EmulatorDetection EmulatorDetection { get; set; } = EmulatorDetection.ProductionOnly;
 
     /// <summary>
