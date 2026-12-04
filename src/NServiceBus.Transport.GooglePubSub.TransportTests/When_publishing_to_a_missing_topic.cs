@@ -7,7 +7,7 @@ using NUnit.Framework;
 using Transport;
 
 // With installers enabled, the publisher creates a missing event topic itself instead of relying on a
-// subscriber to create it first. See docs/decisions/2026-11-20-publisher-creates-missing-event-topics.md.
+// subscriber to create it first. See docs/decisions/2026-11-20-event-topic-creation.md.
 public class When_publishing_to_a_missing_topic : GooglePubSubTransportTest
 {
     PubSubEventTopology topology;

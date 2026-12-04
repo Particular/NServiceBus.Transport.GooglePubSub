@@ -17,8 +17,8 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 These pages describe the current design. History stays in Git and pull requests.
 
-- [Topology](topology.md) — how queues and events map to topics and subscriptions, which of them the installer creates, and how to set up a dead-letter topic
-- [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, how the transport applies and logs `EmulatorDetection`, which subscription retention it requires, and when it warns about a dead-letter policy
+- [Topology](topology.md) — how queues and events map to topics and subscriptions, which of them the installer creates, and how to set up a dead-letter topic and when the transport warns about its policy
+- [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, how the transport applies and logs `EmulatorDetection`, and which subscription retention it requires
 - [Logging](logging.md) — where the transport gets its logger
 - [Message headers](message-headers.md) — how headers map to Pub/Sub attributes, how headers that exceed attribute limits travel in the body, and why headers with empty or null values are lost
 - [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
@@ -28,16 +28,15 @@ These pages describe the current design. History stays in Git and pull requests.
 - [Carry headers that exceed Pub/Sub attribute limits in the message body](decisions/2026-10-31-header-overflow.md) — why headers that do not fit as attributes travel in the body instead of being shortened, always wrapped, or made optional
 - [Delay retries by setting the ack deadline of the received message](decisions/2026-10-15-delayed-retries-ack-deadline.md) — why delayed retries are limited to 600 seconds, how they guard against subscription retention expiry, why the stream's flow-control limit is ten times the concurrency limit, and why delayed sends and saga timeouts throw
 - [Enforce TimeToBeReceived against each message's own publish time](decisions/2026-10-30-time-to-be-received.md) — how the transport enforces `TimeToBeReceived` without Pub/Sub's native support for it, and how it corrects for clock skew between the receiving machine and Pub/Sub's server clock
-- [Create a missing event topic before the first publish to it](decisions/2026-11-20-publisher-creates-missing-event-topics.md) — why the dispatcher creates a missing event topic itself
-- [Create the topics of declared published event types during installation](decisions/2026-11-26-declare-published-event-types.md) — why `Topology.Publishes` exists, and why the installer creates declared and mapped event topics
+- [Create event topics at the first publish and during installation](decisions/2026-11-20-event-topic-creation.md) — why the dispatcher creates a missing event topic itself, why `Topology.Publishes` exists, and why the installer creates declared and mapped event topics
 - [Require a mapping or declaration to publish an interface or abstract event type](decisions/2026-12-01-unmapped-interface-publish.md) — why publishing an unmapped interface or abstract event type throws, and why the transport does not route it through subscription filters
 - [Honor a dead-letter topic configured on a subscription](decisions/2026-11-18-dead-letter-topic.md) — how recoverability fits within Pub/Sub's delivery attempt budget, and why the transport moves a message to the error queue on its last delivery
 - [Move messages the receiver cannot read to the error queue](decisions/2026-11-18-unreadable-messages.md) — where a message whose overflow headers cannot be read goes, and why the error queue copy is changed so ServiceControl can read it
-- [Overlap CI setup and parallelize test execution](decisions/2026-11-30-ci-parallelism.md) — why Google Cloud authentication runs in the background, and why acceptance-test fixtures run concurrently with a per-fixture resource prefix
 - [Stop and deregister a pump whose event subscription was deleted](decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md) — why a pump whose shared event subscription was deleted by another instance or deployment stops and forgets it instead of raising a critical error
 - [Dead-letter delivery attempt measurements](appendices/dead-letter-delivery-attempts.md) — how Pub/Sub counts `delivery_attempt` for each way of completing a message, and when it forwards to the dead-letter topic
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
+- [Testing and CI](testing.md) — how the test projects and CI share one Google Cloud project, why acceptance test fixtures get their own resource prefix, and which Pub/Sub quota limits concurrency
 - [Trimming and Native AOT](trimming-and-aot.md) — why the transport enables the trim and AOT analyzers instead of claiming compatibility, and how to recheck
 
 ## Guidelines
