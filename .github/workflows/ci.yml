@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 0
       # Backgrounded so it overlaps with Setup .NET SDK/Build below, which need no GCP credentials.
-      # See docs/decisions/2026-11-30-ci-parallelism.md.
+      # See docs/testing.md.
       - name: Authenticate to Google Cloud
         id: auth
         uses: google-github-actions/auth@v3
@@ -67,7 +67,7 @@ jobs:
       # each key their native resource names off their own prefix, so none contend for the same
       # names. More concurrent assemblies, on top of AcceptanceTests' own fixture-level parallelism,
       # means more topics/subscriptions created at once - watch for Pub/Sub admin-operation throttling
-      # (quota is 100 ops/s per project) if this grows further. See docs/decisions/2026-11-30-ci-parallelism.md.
+      # (quota is 100 ops/s per project) if this grows further. See docs/testing.md.
       - name: Run tests
         uses: Particular/run-tests-action@v1.9.0
         with:

@@ -32,11 +32,11 @@ These pages describe the current design. History stays in Git and pull requests.
 - [Require a mapping or declaration to publish an interface or abstract event type](decisions/2026-12-01-unmapped-interface-publish.md) — why publishing an unmapped interface or abstract event type throws, and why the transport does not route it through subscription filters
 - [Honor a dead-letter topic configured on a subscription](decisions/2026-11-18-dead-letter-topic.md) — how recoverability fits within Pub/Sub's delivery attempt budget, and why the transport moves a message to the error queue on its last delivery
 - [Move messages the receiver cannot read to the error queue](decisions/2026-11-18-unreadable-messages.md) — where a message whose overflow headers cannot be read goes, and why the error queue copy is changed so ServiceControl can read it
-- [Overlap CI setup and parallelize test execution](decisions/2026-11-30-ci-parallelism.md) — why Google Cloud authentication runs in the background, and why acceptance-test fixtures run concurrently with a per-fixture resource prefix
 - [Stop and deregister a pump whose event subscription was deleted](decisions/2026-11-27-unsubscribe-multi-instance-shutdown.md) — why a pump whose shared event subscription was deleted by another instance or deployment stops and forgets it instead of raising a critical error
 - [Dead-letter delivery attempt measurements](appendices/dead-letter-delivery-attempts.md) — how Pub/Sub counts `delivery_attempt` for each way of completing a message, and when it forwards to the dead-letter topic
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
+- [Testing and CI](testing.md) — how the test projects and CI share one Google Cloud project, why acceptance test fixtures get their own resource prefix, and which Pub/Sub quota limits concurrency
 - [Trimming and Native AOT](trimming-and-aot.md) — why the transport enables the trim and AOT analyzers instead of claiming compatibility, and how to recheck
 
 ## Guidelines

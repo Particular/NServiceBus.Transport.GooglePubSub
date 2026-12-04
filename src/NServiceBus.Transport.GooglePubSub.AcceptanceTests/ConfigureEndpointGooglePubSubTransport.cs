@@ -48,7 +48,7 @@ public class ConfigureEndpointGooglePubSubTransport : IConfigureEndpointTestExec
     // prefix segment - a stable hash of the currently-running fixture's class name, nested under the
     // job's prefix - isolates them while they still share one Pub/Sub project. Computed fresh on
     // every call rather than cached, because it must reflect whichever fixture is currently running.
-    // See docs/decisions/2026-11-30-ci-parallelism.md.
+    // See docs/testing.md.
     public static string FixturePrefix() => $"{JobPrefix}f{FixtureToken()}-";
 
     static string FixtureToken()
