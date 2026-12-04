@@ -6,7 +6,7 @@ using Grpc.Core;
 using NUnit.Framework;
 using Transport;
 
-// See docs/decisions/2026-11-26-declare-published-event-types.md.
+// See docs/decisions/2026-11-20-event-topic-creation.md.
 public class When_installing_with_a_mapped_event_topic : GooglePubSubTransportTest
 {
     [SetUp]

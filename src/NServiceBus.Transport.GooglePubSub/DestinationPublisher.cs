@@ -13,7 +13,7 @@ sealed partial class DestinationPublisher(string topicId, GooglePubSubTransportS
     public ValueTask<PublisherClient> GetClient(CancellationToken cancellationToken = default) =>
         Volatile.Read(ref client) is { } built ? new(built) : BuildClient(cancellationToken);
 
-    // See docs/decisions/2026-11-20-publisher-creates-missing-event-topics.md.
+    // See docs/decisions/2026-11-20-event-topic-creation.md.
     public ValueTask EnsureTopicExists(CancellationToken cancellationToken = default) =>
         Volatile.Read(ref topicExists) ? default : CreateTopicIfMissing(cancellationToken);
 
