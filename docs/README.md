@@ -17,8 +17,8 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 These pages describe the current design. History stays in Git and pull requests.
 
-- [Topology](topology.md) — how queues and events map to topics and subscriptions, which of them the installer creates, and how to set up a dead-letter topic
-- [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, how the transport applies and logs `EmulatorDetection`, which subscription retention it requires, and when it warns about a dead-letter policy
+- [Topology](topology.md) — how queues and events map to topics and subscriptions, which of them the installer creates, and how to set up a dead-letter topic and when the transport warns about its policy
+- [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, how the transport applies and logs `EmulatorDetection`, and which subscription retention it requires
 - [Logging](logging.md) — where the transport gets its logger
 - [Message headers](message-headers.md) — how headers map to Pub/Sub attributes, how headers that exceed attribute limits travel in the body, and why headers with empty or null values are lost
 - [Construct and configure Google Cloud clients](decisions/2026-10-11-client-construction.md) — why the transport owns client construction, credential resolution, and project selection
