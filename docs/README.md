@@ -15,7 +15,7 @@ NServiceBus.Transport.GooglePubSub is the NServiceBus transport for Google Cloud
 
 ## Architecture and design
 
-These pages describe the current design. While the package version is at most 1.0.0, they carry no migration history from earlier implementations; that history stays in Git and pull requests.
+These pages describe the current design. History stays in Git and pull requests.
 
 - [Topology](topology.md) — how queues and events map to topics and subscriptions, which of them the installer creates, and how to set up a dead-letter topic
 - [Transport configuration](configuration.md) — which settings support configuration binding, when the transport captures them, how the transport applies and logs `EmulatorDetection`, which subscription retention it requires, and when it warns about a dead-letter policy
@@ -39,6 +39,10 @@ These pages describe the current design. While the package version is at most 1.
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
 - [Trimming and Native AOT](trimming-and-aot.md) — why the transport enables the trim and AOT analyzers instead of claiming compatibility, and how to recheck
+
+## Guidelines
+
+No guidelines exist yet.
 
 ## Upstream contracts
 

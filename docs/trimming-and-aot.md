@@ -8,7 +8,7 @@ A trimmed publish of an endpoint that roots `NServiceBus.Transport.GooglePubSub`
 
 - `Google.Api.Gax.Grpc` calls `MakeGenericMethod` in `GrpcCoreAdapter` and reads enum fields through reflection in `ProtobufUtilities`.
 - `Google.Apis` serializes with Newtonsoft.Json, which requires unreferenced code.
-- `NServiceBus` 10.2.9, the version the transport references, reports warnings in `Host`, `RegisterStepExtensions`, and `RegisterStep`.
+- `NServiceBus` 10.2.9, the version checked, reports warnings in `Host`, `RegisterStepExtensions`, and `RegisterStep`.
 
 Native AOT publishing was not checked, because the trimmed publish already rules out the compatibility claim.
 
