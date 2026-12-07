@@ -110,9 +110,9 @@ public sealed class PubSubEventTopology
     /// Subscribes to <typeparamref name="TEvent"/> (typically a base class or interface) using the
     /// topic of <typeparamref name="TConcrete"/>. Call once per concrete
     /// implementation <typeparamref name="TEvent"/> should receive. The topics are those that
-    /// <see cref="SubscribeTo{TEvent}"/> maps <typeparamref name="TConcrete"/> to, or otherwise its default topic,
-    /// the same topics as subscribing to <typeparamref name="TConcrete"/> itself. They are resolved when the
-    /// endpoint subscribes, so this can be called before or after those mappings.
+    /// <see cref="SubscribeTo{TEvent}"/> maps <typeparamref name="TConcrete"/> to, or otherwise its default topic.
+    /// <see cref="SubscribeTo{TEvent, TConcrete}"/> registrations for <typeparamref name="TConcrete"/> itself do not
+    /// apply. They are resolved when the endpoint subscribes, so this can be called before or after those mappings.
     /// </summary>
     public void SubscribeTo<TEvent, TConcrete>() where TConcrete : TEvent =>
         subscribeViaConcreteType.GetOrAdd(typeof(TEvent), _ => []).Add(typeof(TConcrete));

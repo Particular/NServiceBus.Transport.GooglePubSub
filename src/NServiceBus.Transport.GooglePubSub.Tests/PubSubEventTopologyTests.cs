@@ -109,6 +109,16 @@ public class PubSubEventTopologyTests
         Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { "explicit-topic" }));
     }
 
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcreteTypeWithOwnConcreteTypeMapping_UsesConcreteTypesDefaultTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.SubscribeTo<IBaseEvent, ParentEvent>();
+        topology.SubscribeTo<ParentEvent, ChildEvent>();
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"events.{typeof(ParentEvent).FullName}" }));
+    }
+
     [TestCase(typeof(IBaseEvent), "PubSubEventTopologyTests.IBaseEvent")]
     [TestCase(typeof(AbstractEvent), "PubSubEventTopologyTests.AbstractEvent")]
     public void GetTopicToPublishTo_UnmappedInterfaceOrAbstractType_ThrowsNamingTypeAndFixes(Type eventType, string typeNameInCode)
@@ -240,4 +250,8 @@ public class PubSubEventTopologyTests
     sealed class SomeEvent : IBaseEvent;
 
     sealed class OtherEvent : IEvent;
+
+    class ParentEvent : IBaseEvent;
+
+    sealed class ChildEvent : ParentEvent;
 }
