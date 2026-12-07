@@ -88,7 +88,7 @@ public class GooglePubSubMessageReceiverTests
         static void MapTopic(PubSubEventTopology topology)
         {
             topology.SubscribeTo<IBaseEvent, ConcreteEvent>();
-            topology.PublishTo<ConcreteEvent>("mapped-topic");
+            topology.SubscribeTo<ConcreteEvent>("mapped-topic");
         }
 
         var first = await Receiver.Initialize(configureTopology: MapTopic).ConfigureAwait(false);
