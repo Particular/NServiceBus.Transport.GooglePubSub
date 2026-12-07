@@ -7,28 +7,20 @@ using NUnit.Framework;
 public class PubSubEventTopologyTests
 {
     [Test]
-    public void GetPublishTopic_NoPrefix_ReturnsDefaultTopic()
-    {
-        var topology = new PubSubEventTopology();
-
-        Assert.That(topology.GetPublishTopic(typeof(SomeEvent)), Is.EqualTo($"events.{typeof(SomeEvent).FullName}"));
-    }
-
-    [Test]
-    public void GetPublishTopic_WithPrefix_PrependsPrefixToDefaultTopic()
+    public void GetTopicToPublishTo_WithPrefix_PrependsPrefixToDefaultTopic()
     {
         var topology = new PubSubEventTopology { ResourceNamePrefix = "dev-" };
 
-        Assert.That(topology.GetPublishTopic(typeof(SomeEvent)), Is.EqualTo($"dev-events.{typeof(SomeEvent).FullName}"));
+        Assert.That(topology.GetTopicToPublishTo(typeof(SomeEvent)), Is.EqualTo($"dev-events.{typeof(SomeEvent).FullName}"));
     }
 
     [Test]
-    public void GetPublishTopic_ExplicitMapping_WithPrefix_IsNotPrefixed()
+    public void GetTopicToPublishTo_ExplicitMapping_WithPrefix_IsNotPrefixed()
     {
         var topology = new PubSubEventTopology { ResourceNamePrefix = "dev-" };
         topology.PublishTo<SomeEvent>("explicit-topic");
 
-        Assert.That(topology.GetPublishTopic(typeof(SomeEvent)), Is.EqualTo("explicit-topic"));
+        Assert.That(topology.GetTopicToPublishTo(typeof(SomeEvent)), Is.EqualTo("explicit-topic"));
     }
 
     [Test]

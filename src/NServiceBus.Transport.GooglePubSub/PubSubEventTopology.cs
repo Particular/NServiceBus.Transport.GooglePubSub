@@ -117,10 +117,7 @@ public sealed class PubSubEventTopology
     public void SubscribeTo<TEvent, TConcrete>() where TConcrete : TEvent =>
         subscribeViaConcreteType.GetOrAdd(typeof(TEvent), _ => []).Add(typeof(TConcrete));
 
-    internal string GetPublishTopic(Type eventType) =>
-        publishTopics.TryGetValue(eventType, out var topic) ? topic : DefaultTopic(eventType);
-
-    // Only the dispatcher calls this. See docs/decisions/2026-12-01-unmapped-interface-publish.md.
+    // See docs/decisions/2026-12-01-unmapped-interface-publish.md.
     internal string GetTopicToPublishTo(Type eventType)
     {
         if (publishTopics.TryGetValue(eventType, out var topic))
@@ -148,7 +145,7 @@ public sealed class PubSubEventTopology
     internal IReadOnlyCollection<string> GetDeclaredPublishTopics()
     {
         HashSet<string> topics = new(StringComparer.Ordinal);
-        topics.UnionWith(publishedEventTypes.Keys.Select(GetPublishTopic));
+        topics.UnionWith(publishedEventTypes.Keys.Select(GetTopicToPublishTo));
         topics.UnionWith(publishTopics.Values);
 
         foreach (var topic in topics)
