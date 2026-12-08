@@ -22,7 +22,7 @@ The constraints:
 
 Publishing an interface or abstract event type throws an `InvalidOperationException` unless `PublishTo` maps it or `Publishes` declares it.
 
-- The dispatcher checks every publish in a batch through `PubSubEventTopology.GetTopicToPublishTo` before it dispatches any operation in the batch. A rejected publish fails on each retry, and checking first keeps those retries from sending the other operations again. The check is not in `GetPublishTopic`, because subscribers resolve `SubscribeTo<TEvent, TConcrete>()` through it, and `SubscribeTo<IMyEvent, IMyEvent>()` must keep working.
+- The dispatcher checks every publish in a batch through `PubSubEventTopology.GetTopicToPublishTo` before it dispatches any operation in the batch. A rejected publish fails on each retry, and checking first keeps those retries from sending the other operations again.
 - A declared interface or abstract type publishes to its default topic, with `ResourceNamePrefix` applied. A subscriber receives it with `SubscribeTo<TEvent, TEvent>()`.
 - The exception names the type, its default topic, and both ways to opt in.
 - The check applies whether or not installers are enabled.

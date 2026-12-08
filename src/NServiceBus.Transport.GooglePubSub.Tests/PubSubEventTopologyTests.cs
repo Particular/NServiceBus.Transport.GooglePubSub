@@ -7,28 +7,20 @@ using NUnit.Framework;
 public class PubSubEventTopologyTests
 {
     [Test]
-    public void GetPublishTopic_NoPrefix_ReturnsDefaultTopic()
-    {
-        var topology = new PubSubEventTopology();
-
-        Assert.That(topology.GetPublishTopic(typeof(SomeEvent)), Is.EqualTo($"events.{typeof(SomeEvent).FullName}"));
-    }
-
-    [Test]
-    public void GetPublishTopic_WithPrefix_PrependsPrefixToDefaultTopic()
+    public void GetTopicToPublishTo_WithPrefix_PrependsPrefixToDefaultTopic()
     {
         var topology = new PubSubEventTopology { ResourceNamePrefix = "dev-" };
 
-        Assert.That(topology.GetPublishTopic(typeof(SomeEvent)), Is.EqualTo($"dev-events.{typeof(SomeEvent).FullName}"));
+        Assert.That(topology.GetTopicToPublishTo(typeof(SomeEvent)), Is.EqualTo($"dev-events.{typeof(SomeEvent).FullName}"));
     }
 
     [Test]
-    public void GetPublishTopic_ExplicitMapping_WithPrefix_IsNotPrefixed()
+    public void GetTopicToPublishTo_ExplicitMapping_WithPrefix_IsNotPrefixed()
     {
         var topology = new PubSubEventTopology { ResourceNamePrefix = "dev-" };
         topology.PublishTo<SomeEvent>("explicit-topic");
 
-        Assert.That(topology.GetPublishTopic(typeof(SomeEvent)), Is.EqualTo("explicit-topic"));
+        Assert.That(topology.GetTopicToPublishTo(typeof(SomeEvent)), Is.EqualTo("explicit-topic"));
     }
 
     [Test]
@@ -63,6 +55,68 @@ public class PubSubEventTopologyTests
         topology.SubscribeTo<IBaseEvent, SomeEvent>();
 
         Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"dev-events.{typeof(SomeEvent).FullName}" }));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcreteSubscribeMappingBefore_UsesMappedTopic()
+    {
+        var topology = new PubSubEventTopology { ResourceNamePrefix = "dev-" };
+        topology.SubscribeTo<SomeEvent>("explicit-topic");
+        topology.SubscribeTo<IBaseEvent, SomeEvent>();
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { "explicit-topic" }));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcreteSubscribeMappingAfter_UsesMappedTopic()
+    {
+        var topology = new PubSubEventTopology { ResourceNamePrefix = "dev-" };
+        topology.SubscribeTo<IBaseEvent, SomeEvent>();
+        topology.SubscribeTo<SomeEvent>("explicit-topic");
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { "explicit-topic" }));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcreteSubscribeMappingToTwoTopics_UsesBothTopics()
+    {
+        var topology = new PubSubEventTopology();
+        topology.SubscribeTo<IBaseEvent, SomeEvent>();
+        topology.SubscribeTo<SomeEvent>("explicit-topic");
+        topology.SubscribeTo<SomeEvent>("other-topic");
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EquivalentTo(new[] { "explicit-topic", "other-topic" }));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcretePublishMapping_UsesDefaultTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.SubscribeTo<IBaseEvent, SomeEvent>();
+        topology.PublishTo<SomeEvent>("published-topic");
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"events.{typeof(SomeEvent).FullName}" }));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcreteSubscribeAndPublishMappings_UsesOnlySubscribeTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.PublishTo<SomeEvent>("published-topic");
+        topology.SubscribeTo<SomeEvent>("explicit-topic");
+        topology.SubscribeTo<IBaseEvent, SomeEvent>();
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { "explicit-topic" }));
+    }
+
+    [Test]
+    public void GetSubscribeTopics_ViaConcreteType_ConcreteTypeWithOwnConcreteTypeMapping_UsesConcreteTypesDefaultTopic()
+    {
+        var topology = new PubSubEventTopology();
+        topology.SubscribeTo<IBaseEvent, ParentEvent>();
+        topology.SubscribeTo<ParentEvent, ChildEvent>();
+
+        Assert.That(topology.GetSubscribeTopics(typeof(IBaseEvent)), Is.EqualTo(new[] { $"events.{typeof(ParentEvent).FullName}" }));
     }
 
     [TestCase(typeof(IBaseEvent), "PubSubEventTopologyTests.IBaseEvent")]
@@ -196,4 +250,8 @@ public class PubSubEventTopologyTests
     sealed class SomeEvent : IBaseEvent;
 
     sealed class OtherEvent : IEvent;
+
+    class ParentEvent : IBaseEvent;
+
+    sealed class ChildEvent : ParentEvent;
 }

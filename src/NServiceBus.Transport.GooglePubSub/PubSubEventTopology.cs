@@ -33,11 +33,8 @@ public sealed class PubSubEventTopology
     // registered via SubscribeTo<TEvent, TConcrete>() - so this accumulates rather than overwrites.
     readonly ConcurrentDictionary<Type, HashSet<string>> subscribeTopics = new();
 
-    // SubscribeTo<TEvent, TConcrete>() registrations, kept as the concrete Type rather than resolving
-    // its topic immediately: resolving eagerly would make the outcome depend on whether PublishTo for
-    // TConcrete was called before or after this, which is a trap. Resolved lazily instead, in
-    // GetSubscribeTopics, by which point every PublishTo/SubscribeTo call the endpoint's startup code
-    // makes has already run.
+    // SubscribeTo<TEvent, TConcrete>() registrations, kept as the concrete Type and resolved in
+    // GetSubscribeTopics, so that a SubscribeTo mapping for TConcrete applies in any call order.
     readonly ConcurrentDictionary<Type, HashSet<Type>> subscribeViaConcreteType = new();
 
     readonly ConcurrentDictionary<Type, byte> publishedEventTypes = new();
@@ -111,18 +108,15 @@ public sealed class PubSubEventTopology
 
     /// <summary>
     /// Subscribes to <typeparamref name="TEvent"/> (typically a base class or interface) using the
-    /// topic that <typeparamref name="TConcrete"/> is actually published to. Call once per concrete
-    /// implementation <typeparamref name="TEvent"/> should receive. <typeparamref name="TConcrete"/>'s
-    /// topic is resolved later, so this can be called before or after
-    /// <see cref="PublishTo{TEvent}"/>/<see cref="SubscribeTo{TEvent}"/> for <typeparamref name="TConcrete"/>.
+    /// topic of <typeparamref name="TConcrete"/>. Call once per concrete
+    /// implementation <typeparamref name="TEvent"/> should receive. The topics are those that
+    /// <see cref="SubscribeTo{TEvent}"/> maps <typeparamref name="TConcrete"/> to, or otherwise its default topic.
+    /// <see cref="SubscribeTo{TEvent, TConcrete}"/> registrations for <typeparamref name="TConcrete"/> itself do not
+    /// apply. They are resolved when the endpoint subscribes, so this can be called before or after those mappings.
     /// </summary>
     public void SubscribeTo<TEvent, TConcrete>() where TConcrete : TEvent =>
         subscribeViaConcreteType.GetOrAdd(typeof(TEvent), _ => []).Add(typeof(TConcrete));
 
-    internal string GetPublishTopic(Type eventType) =>
-        publishTopics.TryGetValue(eventType, out var topic) ? topic : DefaultTopic(eventType);
-
-    // Only the dispatcher calls this. Subscribers resolve SubscribeTo<TEvent, TConcrete>() through GetPublishTopic, so the check cannot live there.
     // See docs/decisions/2026-12-01-unmapped-interface-publish.md.
     internal string GetTopicToPublishTo(Type eventType)
     {
@@ -151,7 +145,7 @@ public sealed class PubSubEventTopology
     internal IReadOnlyCollection<string> GetDeclaredPublishTopics()
     {
         HashSet<string> topics = new(StringComparer.Ordinal);
-        topics.UnionWith(publishedEventTypes.Keys.Select(GetPublishTopic));
+        topics.UnionWith(publishedEventTypes.Keys.Select(GetTopicToPublishTo));
         topics.UnionWith(publishTopics.Values);
 
         foreach (var topic in topics)
@@ -186,11 +180,12 @@ public sealed class PubSubEventTopology
             return [DefaultTopic(eventType)];
         }
 
-        // Resolved here rather than when SubscribeTo<TEvent, TConcrete>() was called, so every
-        // PublishTo/SubscribeTo registration made during startup is already in place by now.
-        HashSet<string> topics = [.. explicitTopics ?? [], .. (concreteTypes ?? []).Select(GetPublishTopic)];
+        HashSet<string> topics = [.. explicitTopics ?? [], .. (concreteTypes ?? []).SelectMany(GetConcreteTypeSubscribeTopics)];
         return topics;
     }
+
+    IEnumerable<string> GetConcreteTypeSubscribeTopics(Type concreteType) =>
+        subscribeTopics.TryGetValue(concreteType, out var topics) ? topics : [DefaultTopic(concreteType)];
 
     static string NameInCode(Type type) =>
         type.DeclaringType is { } declaringType ? $"{NameInCode(declaringType)}.{type.Name}" : type.Name;
