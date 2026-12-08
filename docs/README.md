@@ -38,6 +38,7 @@ These pages describe the current design. History stays in Git and pull requests.
 - [Delayed retry allocation and cost measurements](appendices/delayed-retry-costs.md) — which allocation, network, and throughput costs no-copy retries avoid
 - [Publish batching and message reliability](publish-batching-reliability.md) — how Pub/Sub's internal publish batching works, and why it does not risk message loss
 - [Testing and CI](testing.md) — how the test projects and CI share one Google Cloud project, why acceptance test fixtures get their own resource prefix, and which Pub/Sub quota limits concurrency
+- [Load testing](load-testing.md) — what the load-test app checks under load, which checks a run must pass, and how to run it against a dedicated project
 - [Trimming and Native AOT](trimming-and-aot.md) — why the transport enables the trim and AOT analyzers instead of claiming compatibility, and how to recheck
 
 ## Guidelines
