@@ -18,6 +18,7 @@ sealed record LoadTestOptions
     public int MaxInFlightSends { get; init; } = 2_000;
     public int StallTimeoutSeconds { get; init; } = 300;
     public int LingerSeconds { get; init; } = 30;
+    public int EventTypes { get; init; }
     public string OutputDirectory { get; init; } = "results";
     public bool KeepResources { get; init; }
 
@@ -75,6 +76,7 @@ sealed record LoadTestOptions
             MaxInFlightSends = Int(values, "max-in-flight-sends", defaults.MaxInFlightSends),
             StallTimeoutSeconds = Int(values, "stall-timeout-seconds", defaults.StallTimeoutSeconds),
             LingerSeconds = Int(values, "linger-seconds", defaults.LingerSeconds),
+            EventTypes = Int(values, "event-types", defaults.EventTypes),
             OutputDirectory = values.GetValueOrDefault("output") ?? defaults.OutputDirectory,
             KeepResources = flags.Contains("keep-resources")
         };
@@ -86,6 +88,7 @@ sealed record LoadTestOptions
         RequireAtLeast(options.MaxInFlightSends, 1, "max-in-flight-sends");
         RequireAtLeast(options.StallTimeoutSeconds, 1, "stall-timeout-seconds");
         RequireAtLeast(options.LingerSeconds, 0, "linger-seconds");
+        RequireAtLeast(options.EventTypes, 0, "event-types");
 
         if (options.FailurePercent is < 0 or > 100)
         {
@@ -100,7 +103,7 @@ sealed record LoadTestOptions
     static readonly HashSet<string> Values = new(StringComparer.OrdinalIgnoreCase)
     {
         "project", "mode", "rate", "duration-seconds", "count", "failure-percent", "concurrency",
-        "max-in-flight-sends", "stall-timeout-seconds", "linger-seconds", "output"
+        "max-in-flight-sends", "stall-timeout-seconds", "linger-seconds", "event-types", "output"
     };
 
     static void RequireAtLeast(int value, int minimum, string name)

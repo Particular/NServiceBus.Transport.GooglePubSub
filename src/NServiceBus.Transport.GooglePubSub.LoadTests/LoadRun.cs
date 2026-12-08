@@ -23,8 +23,9 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
     public async Task<RunResult> Execute(CancellationToken cancellationToken = default)
     {
         Tracker = new Tracker(options.ExpectedMessages, options.FailurePercent);
+        var (startupEventTypes, startupHandlerTypes) = StartupEvents.Create(options.EventTypes);
 
-        using var host = BuildHost();
+        using var host = BuildHost(startupHandlerTypes);
 
         clock.Start();
         await host.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -35,6 +36,8 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
         var sampler = Sample(samplerCancellation.Token);
 
         var session = host.Services.GetRequiredService<IMessageSession>();
+
+        var eventTypesDelivered = await DeliverStartupEvents(session, startupEventTypes, cancellationToken).ConfigureAwait(false);
 
         phase = "producing";
         var produceStarted = clock.Elapsed;
@@ -65,6 +68,7 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
             options,
             resourceNamePrefix,
             startup,
+            eventTypesDelivered,
             produceDuration,
             drained,
             drainDuration,
@@ -75,7 +79,7 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
             samples);
     }
 
-    IHost BuildHost()
+    IHost BuildHost(IReadOnlyList<Type> startupHandlerTypes)
     {
         var builder = Host.CreateApplicationBuilder();
 
@@ -119,9 +123,37 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
         });
         configuration.UseTransport(transport);
 
+        var addHandler = typeof(MessageHandlerRegistrationExtensions).GetMethod(nameof(MessageHandlerRegistrationExtensions.AddHandler))!;
+        foreach (var handlerType in startupHandlerTypes)
+        {
+            addHandler.MakeGenericMethod(handlerType).Invoke(null, [configuration]);
+        }
+
         builder.Services.AddNServiceBusEndpoint(configuration);
 
         return builder.Build();
+    }
+
+    // Publishes one event of each generated type and waits until every type is handled, which shows
+    // that the endpoint subscribed to all of them.
+    async Task<int> DeliverStartupEvents(IMessageSession session, IReadOnlyList<Type> eventTypes, CancellationToken cancellationToken)
+    {
+        if (eventTypes.Count == 0)
+        {
+            return 0;
+        }
+
+        phase = "events";
+        await Task.WhenAll(eventTypes.Select(type => session.Publish(Activator.CreateInstance(type)!, cancellationToken))).ConfigureAwait(false);
+
+        var deadline = Stopwatch.StartNew();
+        while (StartupEvents.HandledTypes < eventTypes.Count && deadline.Elapsed < TimeSpan.FromSeconds(options.StallTimeoutSeconds))
+        {
+            await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+        }
+
+        Console.WriteLine($"{StartupEvents.HandledTypes} of {eventTypes.Count} event types delivered in {deadline.Elapsed.TotalSeconds:F1} s.");
+        return StartupEvents.HandledTypes;
     }
 
     async Task Produce(IMessageSession session, CancellationToken cancellationToken)
@@ -278,6 +310,7 @@ sealed record RunResult(
     LoadTestOptions Options,
     string ResourceNamePrefix,
     TimeSpan Startup,
+    int EventTypesDelivered,
     TimeSpan ProduceDuration,
     bool Drained,
     TimeSpan DrainDuration,

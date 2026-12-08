@@ -28,6 +28,11 @@ static class Report
             new("No error log entries", errorLogs == 0, $"{errorLogs:N0} error entries"),
         };
 
+        if (result.Options.EventTypes > 0)
+        {
+            checks.Add(new("Event types delivered", result.EventTypesDelivered == result.Options.EventTypes, $"{result.EventTypesDelivered:N0} of {result.Options.EventTypes:N0} subscribed event types delivered"));
+        }
+
         if (memory is not null)
         {
             checks.Add(new("Memory flat", memory.Flat, $"working set {memory.EarlyMb:N0} MB early, {memory.LateMb:N0} MB late in the producing phase"));
