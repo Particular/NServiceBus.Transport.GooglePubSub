@@ -20,9 +20,7 @@ public class When_messages_wait_for_delayed_retry : NServiceBusTransportTest
         var bothRetriesScheduled = CreateTaskCompletionSource();
         var otherMessageReceived = CreateTaskCompletionSource();
 
-        // Satellite recoverability requests a delayed retry by dispatching a delayed copy, which the
-        // dispatcher turns into an ack deadline on the received message.
-        var dispatcher = await CreateSender([]);
+        IMessageDispatcher dispatcher = null;
 
         await StartPump(
             (context, _) =>
@@ -59,16 +57,32 @@ public class When_messages_wait_for_delayed_retry : NServiceBusTransportTest
             TransportTransactionMode.ReceiveOnly,
             pushRuntimeSettings: new PushRuntimeSettings(2));
 
-        await SendMessage(InputQueueName, new Dictionary<string, string> { ["Fail"] = bool.TrueString });
-        await SendMessage(InputQueueName, new Dictionary<string, string> { ["Fail"] = bool.TrueString });
-        await bothRetriesScheduled.Task;
+        // Satellite recoverability requests a delayed retry by dispatching a delayed copy with the received message's ID,
+        // which the dispatcher turns into an ack deadline. The base class sends only with new message IDs.
+        var hostSettings = new HostSettings(InputQueueName, string.Empty, new StartupDiagnosticEntries(), (_, _, _) => { }, false);
+        var sender = await TransportTestsConfiguration.Current.CreateTransportConfiguration().CreateTransportDefinition()
+            .Initialize(hostSettings, [], [], TestTimeoutCancellationToken);
+        dispatcher = sender.Dispatcher;
 
-        var waiting = Stopwatch.StartNew();
-        await SendMessage(InputQueueName);
-        await otherMessageReceived.Task;
+        try
+        {
+            await SendMessage(InputQueueName, new Dictionary<string, string> { ["Fail"] = bool.TrueString });
+            await SendMessage(InputQueueName, new Dictionary<string, string> { ["Fail"] = bool.TrueString });
+            await bothRetriesScheduled.Task;
 
-        // With a stream limit equal to the concurrency, the two messages in delayed retry hold both
-        // places, and Pub/Sub delivers the third only after they come back.
-        Assert.That(waiting.Elapsed, Is.LessThan(retryDelay));
+            var waiting = Stopwatch.StartNew();
+            await SendMessage(InputQueueName);
+            await otherMessageReceived.Task;
+
+            // With a stream limit equal to the concurrency, the two messages in delayed retry hold both
+            // places, and Pub/Sub delivers the third only after they come back.
+            Assert.That(waiting.Elapsed, Is.LessThan(retryDelay));
+        }
+        finally
+        {
+            // Stop the pump first, so that onError cannot dispatch through a sender that has shut down.
+            await StopPump();
+            await sender.Shutdown();
+        }
     }
 }
