@@ -15,7 +15,7 @@
     <PackageReference Include="NUnit.Analyzers" Version="4.15.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="6.4.0" />
     <!-- Hashes the running fixture's class name into its resource-name prefix segment. See docs/testing.md#acceptance-test-fixtures. -->
-    <PackageReference Include="System.IO.Hashing" Version="11.0.0" />
+    <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
