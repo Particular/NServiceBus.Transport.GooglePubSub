@@ -2,6 +2,8 @@
 
 The CI workflow, `.github/workflows/ci.yml`, runs the three test projects against one Google Cloud project on every build. The projects and the workflow run work concurrently wherever two steps do not depend on each other.
 
+To create that project's resources and the GitHub Actions variables that point the workflow at it, follow [Set up Google Cloud for CI](ci-setup.md).
+
 ## Test projects
 
 | Project | Pub/Sub resources |
