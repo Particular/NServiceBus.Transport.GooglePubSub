@@ -52,7 +52,7 @@ Check the output before you continue:
 - `gcloud config list` shows your account and `project = <project-id>`.
 - `Project number` is not empty. If it is empty, the project ID is wrong or your account cannot see the project.
 
-`$Repo` must be `Owner/Name` with no `https://github.com/` prefix, and it is case-sensitive. GitHub's token names the repository in that form. If `$Repo` does not match it exactly, authentication succeeds but the tests fail with `Permission 'iam.serviceAccounts.getAccessToken' denied`.
+`$Repo` must be `Owner/Name` with no `https://github.com/` prefix, and it is case-sensitive. For this repository it is `Particular/NServiceBus.Transport.GooglePubSub`. GitHub's token names the repository in that form. If `$Repo` does not match it exactly, authentication succeeds but the tests fail with `Permission 'iam.serviceAccounts.getAccessToken' denied`.
 
 If you work with more than one Google Cloud project, create a named configuration before step 1 with `gcloud config configurations create <name>`. Run `gcloud config configurations activate <name>` to return to it later.
 
