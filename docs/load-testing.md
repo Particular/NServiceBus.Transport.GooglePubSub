@@ -9,7 +9,9 @@
 3. Sends messages to itself, each with a sequence number. Even numbers are published as `LoadEvent`, so they travel through an event topic. Odd numbers go through `SendLocal` as `LoadCommand`, so they travel through the endpoint's input topic.
 4. Records, for each sequence number, whether the send succeeded and how often the handler completed.
 5. Waits until every sent message is handled, then waits `--linger-seconds` more to catch late duplicates.
-6. Stops the endpoint, writes the report, and deletes every topic and subscription whose name starts with the run's prefix.
+6. Stops the endpoint.
+7. Starts the endpoint a second time, then stops it. Every topic and subscription exists by then, so the restart time shows what a start costs after the first deployment.
+8. Writes the report, and deletes every topic and subscription whose name starts with the run's prefix.
 
 Each run uses its own `ResourceNamePrefix`, `lt` followed by the UTC time as `MMddHHmmss` and `-`, so runs never share resources.
 
@@ -84,6 +86,6 @@ The app rejects an unknown option or a value out of range before it starts the e
 
 Every 5 seconds the app prints messages sent and handled, the backlog between them, the working set, the managed heap, and the thread count. Warnings and errors print as they happen, except the delayed-retry warnings that injected failures cause.
 
-At the end it prints each check with its result, then the counts, startup and stop times, handling latency, and every warning and error grouped by logger category, level, and event ID when the entry has one. It writes the same data, including every 5-second sample, to `<output>/<prefix>-<mode>.json`. The `results` directory is ignored by Git.
+At the end it prints each check with its result, then the counts, startup, stop, and restart times, handling latency, and every warning and error grouped by logger category, level, and event ID when the entry has one. It writes the same data, including every 5-second sample, to `<output>/<prefix>-<mode>.json`. The `results` directory is ignored by Git.
 
 Latency is measured from the send call to the handler, on one machine, and excludes messages with injected failures.

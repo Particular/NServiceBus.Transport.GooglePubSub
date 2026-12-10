@@ -61,6 +61,9 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
 
         var stopDuration = clock.Elapsed - stopStarted;
 
+        phase = "restarting";
+        var restart = await Restart(startupHandlerTypes, cancellationToken).ConfigureAwait(false);
+
         await samplerCancellation.CancelAsync().ConfigureAwait(false);
         await sampler.ConfigureAwait(false);
 
@@ -73,6 +76,7 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
             drained,
             drainDuration,
             stopDuration,
+            restart,
             Interlocked.Read(ref highestSequence),
             firstSendError,
             logCapture,
@@ -154,6 +158,22 @@ sealed class LoadRun(LoadTestOptions options, string resourceNamePrefix)
 
         Console.WriteLine($"{StartupEvents.HandledTypes} of {eventTypes.Count} event types delivered in {deadline.Elapsed.TotalSeconds:F1} s.");
         return StartupEvents.HandledTypes;
+    }
+
+    // The first start created every topic and subscription, so this start measures one that finds them in place.
+    async Task<TimeSpan> Restart(IReadOnlyList<Type> startupHandlerTypes, CancellationToken cancellationToken)
+    {
+        using var host = BuildHost(startupHandlerTypes);
+
+        var started = clock.Elapsed;
+        await host.StartAsync(cancellationToken).ConfigureAwait(false);
+        var restart = clock.Elapsed - started;
+        Console.WriteLine($"Endpoint restarted in {restart.TotalSeconds:F1} s.");
+
+        using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        await host.StopAsync(stopTimeout.Token).ConfigureAwait(false);
+
+        return restart;
     }
 
     async Task Produce(IMessageSession session, CancellationToken cancellationToken)
@@ -315,6 +335,7 @@ sealed record RunResult(
     bool Drained,
     TimeSpan DrainDuration,
     TimeSpan StopDuration,
+    TimeSpan Restart,
     long HighestSequence,
     string? FirstSendError,
     LogCapture Logs,
