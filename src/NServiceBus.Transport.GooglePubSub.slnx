@@ -5,6 +5,7 @@
     <File Path="Custom.Build.props" />
   </Folder>
   <Project Path="NServiceBus.Transport.GooglePubSub.AcceptanceTests/NServiceBus.Transport.GooglePubSub.AcceptanceTests.csproj" />
+  <Project Path="NServiceBus.Transport.GooglePubSub.LoadTests/NServiceBus.Transport.GooglePubSub.LoadTests.csproj" />
   <Project Path="NServiceBus.Transport.GooglePubSub.Tests/NServiceBus.Transport.GooglePubSub.Tests.csproj" />
   <Project Path="NServiceBus.Transport.GooglePubSub.TransportTests/NServiceBus.Transport.GooglePubSub.TransportTests.csproj" />
   <Project Path="NServiceBus.Transport.GooglePubSub/NServiceBus.Transport.GooglePubSub.csproj" />
