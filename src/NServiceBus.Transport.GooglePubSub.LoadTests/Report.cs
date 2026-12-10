@@ -28,6 +28,11 @@ static class Report
             new("No error log entries", errorLogs == 0, $"{errorLogs:N0} error entries"),
         };
 
+        if (result.Options.EventTypes > 0)
+        {
+            checks.Add(new("Event types delivered", result.EventTypesDelivered == result.Options.EventTypes, $"{result.EventTypesDelivered:N0} of {result.Options.EventTypes:N0} subscribed event types delivered"));
+        }
+
         if (memory is not null)
         {
             checks.Add(new("Memory flat", memory.Flat, $"working set {memory.EarlyMb:N0} MB early, {memory.LateMb:N0} MB late in the producing phase"));
@@ -47,6 +52,7 @@ static class Report
                 result.ProduceDuration.TotalSeconds,
                 result.DrainDuration.TotalSeconds,
                 result.StopDuration.TotalSeconds,
+                result.Restart.TotalSeconds,
                 sent / Math.Max(result.ProduceDuration.TotalSeconds, 0.001)),
             new Latency(
                 Percentile(latencies, 0.50),
@@ -112,7 +118,7 @@ static class Report
 
         Console.WriteLine();
         Console.WriteLine($"  Sent {summary.Counts.Sent:N0} in {summary.Timings.ProduceSeconds:F0} s ({summary.Timings.AchievedSendRate:F0}/s), handled {summary.Counts.UniqueHandled:N0}, injected failures {summary.Counts.InjectedFailures:N0}");
-        Console.WriteLine($"  Startup {summary.Timings.StartupSeconds:F1} s, stop {summary.Timings.StopSeconds:F1} s");
+        Console.WriteLine($"  Startup {summary.Timings.StartupSeconds:F1} s, stop {summary.Timings.StopSeconds:F1} s, restart {summary.Timings.RestartSeconds:F1} s");
         Console.WriteLine($"  Latency ms: p50 {summary.Latency.P50Ms}, p95 {summary.Latency.P95Ms}, p99 {summary.Latency.P99Ms}, max {summary.Latency.MaxMs:F0}");
 
         if (summary.FirstSendError is not null)
@@ -137,7 +143,7 @@ static class Report
     sealed record Check(string Name, bool Passed, string Detail);
     sealed record MemoryCheck(double EarlyMb, double LateMb, bool Flat);
     sealed record Counts(long Sent, long SendFailures, long UniqueHandled, long TotalHandled, long Missing, long Duplicated, long DuplicateDeliveries, long HandledButNotMarkedSent, long InjectedFailures);
-    sealed record Timings(double StartupSeconds, double ProduceSeconds, double DrainSeconds, double StopSeconds, double AchievedSendRate);
+    sealed record Timings(double StartupSeconds, double ProduceSeconds, double DrainSeconds, double StopSeconds, double RestartSeconds, double AchievedSendRate);
     sealed record Latency(double P50Ms, double P95Ms, double P99Ms, double MaxMs);
     sealed record LogSummary(string Level, string Category, string? EventName, long Count, string FirstMessage);
 
