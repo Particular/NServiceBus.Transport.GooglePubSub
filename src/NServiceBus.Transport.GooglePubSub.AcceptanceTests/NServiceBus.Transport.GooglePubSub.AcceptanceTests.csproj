@@ -12,7 +12,7 @@
     <PackageReference Include="GitHubActionsTestLogger" Version="3.0.6" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="NUnit" Version="4.6.1" />
-    <PackageReference Include="NUnit.Analyzers" Version="4.15.0" />
+    <PackageReference Include="NUnit.Analyzers" Version="4.16.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="6.4.0" />
     <!-- Hashes the running fixture's class name into its resource-name prefix segment. See docs/testing.md#acceptance-test-fixtures. -->
     <PackageReference Include="System.IO.Hashing" Version="11.0.0" />
