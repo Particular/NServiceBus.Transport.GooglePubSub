@@ -68,3 +68,4 @@ Keep this index current when a canonical source is added, replaced, or retired; 
 | Pull request | Decision area |
 |---|---|
 | [#15](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/15) | Configuration binding, publish batching settings, project ID discovery, and publisher shutdown |
+| [#113](https://github.com/Particular/NServiceBus.Transport.GooglePubSub/pull/113) | Setting `NServiceBus.ContentType` from the `content-type` attribute: only when absent, exact name only, and not in the CloudEvents package |
