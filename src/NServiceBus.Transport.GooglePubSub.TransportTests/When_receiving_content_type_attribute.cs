@@ -7,7 +7,7 @@ using Google.Protobuf;
 using NUnit.Framework;
 using Transport;
 
-// A producer that follows Google's Pub/Sub binding for CloudEvents sets a content-type attribute. See docs/message-headers.md.
+// A producer that does not use NServiceBus states the content type as an attribute. See docs/message-headers.md.
 public class When_receiving_content_type_attribute : NServiceBusTransportTest
 {
     [Test]
@@ -30,8 +30,8 @@ public class When_receiving_content_type_attribute : NServiceBusTransportTest
             [
                 new PubsubMessage
                 {
-                    Data = ByteString.CopyFromUtf8("""{"specversion":"1.0","type":"com.example.someevent","id":"1","source":"/s","data":{}}"""),
-                    Attributes = { ["content-type"] = "application/cloudevents+json; charset=utf-8" }
+                    Data = ByteString.CopyFromUtf8("""{"OrderId":"1"}"""),
+                    Attributes = { ["content-type"] = "application/json; charset=utf-8" }
                 }
             ],
             TestTimeoutCancellationToken);
@@ -40,8 +40,8 @@ public class When_receiving_content_type_attribute : NServiceBusTransportTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(headers[Headers.ContentType], Is.EqualTo("application/cloudevents+json; charset=utf-8"));
-            Assert.That(headers["content-type"], Is.EqualTo("application/cloudevents+json; charset=utf-8"));
+            Assert.That(headers[Headers.ContentType], Is.EqualTo("application/json; charset=utf-8"));
+            Assert.That(headers["content-type"], Is.EqualTo("application/json; charset=utf-8"));
         });
     }
 }

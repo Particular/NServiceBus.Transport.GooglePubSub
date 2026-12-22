@@ -32,9 +32,9 @@ The overflow JSON adds to the size of the message. Pub/Sub [limits a publish req
 
 ## Content type from other producers
 
-Core selects the deserializer from `NServiceBus.ContentType`, and the CloudEvents structured unwrapper in Strict mode recognizes a CloudEvent by it. Pub/Sub messages have no native content type property. A producer that does not use NServiceBus can set a `content-type` attribute instead, as the [Google Cloud Pub/Sub protocol binding for CloudEvents](https://github.com/googleapis/google-cloudevents/blob/main/docs/spec/pubsub.md) requires.
+Core selects the deserializer from `NServiceBus.ContentType`. Pub/Sub messages have no native content type property, so a producer that does not use NServiceBus can state the content type only as an attribute. The receiver reads the attribute named `content-type`, the name that Google's [Pub/Sub protocol binding for CloudEvents](https://github.com/googleapis/google-cloudevents/blob/main/docs/spec/pubsub.md) uses.
 
-When a received message has a `content-type` attribute and no `NServiceBus.ContentType` header, the receiver sets `NServiceBus.ContentType` to the attribute's value. The receiver checks after it reads the headers that traveled in the body, so it never replaces a value that an NServiceBus sender wrote. Attribute names are case sensitive, and the receiver reads only `content-type`, the name the binding uses. The `content-type` header stays.
+When a received message has a `content-type` attribute and no `NServiceBus.ContentType` header, the receiver sets `NServiceBus.ContentType` to the attribute's value. The receiver checks after it reads the headers that traveled in the body, so it never replaces a value that an NServiceBus sender wrote. Attribute names are case sensitive, and the receiver reads no other casing. The `content-type` header stays.
 
 Recoverability gets the same headers as the pipeline, so a copy that moves to the error queue carries `NServiceBus.ContentType`.
 
