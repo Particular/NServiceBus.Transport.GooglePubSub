@@ -77,6 +77,29 @@ public class MessageProcessorTests
     }
 
     [Test]
+    public async Task ContentTypeAttribute_ReachesThePipelineAndRecoverabilityAsContentTypeHeader()
+    {
+        var processor = CreateProcessor();
+        errorHandlers.Enqueue(_ => ErrorHandleResult.Handled);
+        Dictionary<string, string>? pipelineHeaders = null;
+        handler = context =>
+        {
+            pipelineHeaders = new Dictionary<string, string>(context.Headers);
+            throw new InvalidOperationException("Simulated failure");
+        };
+        var message = Message();
+        message.Attributes[PubSubMessageMapper.ContentTypeAttribute] = "application/cloudevents+json";
+
+        await processor.Process(Subscription, message).ConfigureAwait(false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pipelineHeaders![Headers.ContentType], Is.EqualTo("application/cloudevents+json"));
+            Assert.That(errorContexts.Single().Headers[Headers.ContentType], Is.EqualTo("application/cloudevents+json"));
+        });
+    }
+
+    [Test]
     public async Task DelayedRetries_ReplaceHeadersWithSnapshotsAcrossRedeliveries()
     {
         var processor = CreateProcessor();

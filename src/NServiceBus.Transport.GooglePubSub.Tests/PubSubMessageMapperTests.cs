@@ -313,6 +313,81 @@ public class PubSubMessageMapperTests
         Assert.Throws<JsonException>(() => PubSubMessageMapper.FromPubsubMessage(message));
     }
 
+    [Test]
+    public void FromPubsubMessage_ContentTypeAttribute_SetsContentTypeHeader()
+    {
+        var message = new PubsubMessage
+        {
+            Data = ByteString.CopyFromUtf8("body"),
+            Attributes = { [PubSubMessageMapper.ContentTypeAttribute] = "application/cloudevents+json; charset=utf-8" }
+        };
+
+        var (headers, _) = PubSubMessageMapper.FromPubsubMessage(message);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(headers[Headers.ContentType], Is.EqualTo("application/cloudevents+json; charset=utf-8"));
+            Assert.That(headers[PubSubMessageMapper.ContentTypeAttribute], Is.EqualTo("application/cloudevents+json; charset=utf-8"));
+        });
+    }
+
+    [Test]
+    public void FromPubsubMessage_ContentTypeHeaderInAttributes_KeepsIt()
+    {
+        var message = new PubsubMessage
+        {
+            Data = ByteString.CopyFromUtf8("body"),
+            Attributes =
+            {
+                [Headers.ContentType] = "application/json",
+                [PubSubMessageMapper.ContentTypeAttribute] = "text/plain"
+            }
+        };
+
+        var (headers, _) = PubSubMessageMapper.FromPubsubMessage(message);
+
+        Assert.That(headers[Headers.ContentType], Is.EqualTo("application/json"));
+    }
+
+    [Test]
+    public void FromPubsubMessage_ContentTypeHeaderInOverflow_KeepsIt()
+    {
+        var overflow = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string> { [Headers.ContentType] = "application/json" });
+        var message = new PubsubMessage
+        {
+            Data = ByteString.CopyFrom([.. overflow, .. Body]),
+            Attributes =
+            {
+                [PubSubMessageMapper.OverflowHeadersLengthAttribute] = overflow.Length.ToString(CultureInfo.InvariantCulture),
+                [PubSubMessageMapper.ContentTypeAttribute] = "text/plain"
+            }
+        };
+
+        var (headers, body) = PubSubMessageMapper.FromPubsubMessage(message);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(headers[Headers.ContentType], Is.EqualTo("application/json"));
+            Assert.That(body.ToArray(), Is.EqualTo(Body));
+        });
+    }
+
+    [TestCase("Content-Type")]
+    [TestCase("CONTENT-TYPE")]
+    [TestCase("contenttype")]
+    public void FromPubsubMessage_OtherContentTypeAttributeNames_AreNotRead(string attributeName)
+    {
+        var message = new PubsubMessage
+        {
+            Data = ByteString.CopyFromUtf8("body"),
+            Attributes = { [attributeName] = "application/json" }
+        };
+
+        var (headers, _) = PubSubMessageMapper.FromPubsubMessage(message);
+
+        Assert.That(headers, Does.Not.ContainKey(Headers.ContentType));
+    }
+
     static IEnumerable<TestCaseData> RoundTripCases()
     {
         yield return new TestCaseData(new Dictionary<string, string> { ["a"] = "1" }, Body).SetName("All headers fit");

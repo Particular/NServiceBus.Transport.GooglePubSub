@@ -1,6 +1,6 @@
 # Message headers
 
-The dispatcher writes each NServiceBus header as a Pub/Sub message attribute with the same name and value. The receiver reads the attributes back as headers. A header that does not fit Pub/Sub's attribute limits travels in the message body instead.
+The dispatcher writes each NServiceBus header as a Pub/Sub message attribute with the same name and value. The receiver reads the attributes back as headers, and adds `NServiceBus.ContentType` for a message from another producer that sets a `content-type` attribute (see [Content type from other producers](#content-type-from-other-producers)). A header that does not fit Pub/Sub's attribute limits travels in the message body instead.
 
 ## Headers that exceed attribute limits
 
@@ -29,6 +29,14 @@ A consumer that reads the subscription without NServiceBus must apply the same r
 [Carry headers that exceed Pub/Sub attribute limits in the message body](decisions/2026-10-31-header-overflow.md) records why the transport uses this format.
 
 The overflow JSON adds to the size of the message. Pub/Sub [limits a publish request](https://cloud.google.com/pubsub/quotas) to 10,000,000 bytes. The dispatcher does not check that limit, so a message whose body and overflow headers exceed it fails to publish.
+
+## Content type from other producers
+
+Core selects the deserializer from `NServiceBus.ContentType`, and the CloudEvents structured unwrapper in Strict mode recognizes a CloudEvent by it. Pub/Sub messages have no native content type property. A producer that does not use NServiceBus can set a `content-type` attribute instead, as the [Google Cloud Pub/Sub protocol binding for CloudEvents](https://github.com/googleapis/google-cloudevents/blob/main/docs/spec/pubsub.md) requires.
+
+When a received message has a `content-type` attribute and no `NServiceBus.ContentType` header, the receiver sets `NServiceBus.ContentType` to the attribute's value. The receiver checks after it reads the headers that traveled in the body, so it never replaces a value that an NServiceBus sender wrote. Attribute names are case sensitive, and the receiver reads only `content-type`, the name the binding uses. The `content-type` header stays.
+
+Recoverability gets the same headers as the pipeline, so a copy that moves to the error queue carries `NServiceBus.ContentType`.
 
 ## Headers with empty values are dropped
 

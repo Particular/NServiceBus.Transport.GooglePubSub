@@ -21,6 +21,9 @@ static class PubSubMessageMapper
     // Pub/Sub has no native per-message expiry. See docs/decisions/2026-10-30-time-to-be-received.md.
     public const string TimeToBeReceivedAttribute = "NServiceBus.Transport.GooglePubSub.TimeToBeReceived";
 
+    // See docs/message-headers.md#content-type-from-other-producers.
+    public const string ContentTypeAttribute = "content-type";
+
     const int MaxAttributes = 100;
     const int MaxAttributeKeyBytes = 256;
     const int MaxAttributeValueBytes = 1024;
@@ -103,6 +106,19 @@ static class PubSubMessageMapper
     }
 
     public static (Dictionary<string, string> Headers, ReadOnlyMemory<byte> Body) FromPubsubMessage(PubsubMessage message)
+    {
+        var (headers, body) = ReadHeadersAndBody(message);
+
+        // Runs after overflow is read, so that a value an NServiceBus sender wrote is never replaced.
+        if (!headers.ContainsKey(Headers.ContentType) && headers.TryGetValue(ContentTypeAttribute, out var contentType))
+        {
+            headers[Headers.ContentType] = contentType;
+        }
+
+        return (headers, body);
+    }
+
+    static (Dictionary<string, string> Headers, ReadOnlyMemory<byte> Body) ReadHeadersAndBody(PubsubMessage message)
     {
         var headers = new Dictionary<string, string>(message.Attributes);
         var data = message.Data.Memory;
